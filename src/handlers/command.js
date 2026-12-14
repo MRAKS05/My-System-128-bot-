@@ -1,5 +1,5 @@
 const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
-const { OWNER_IDS, PREFIX_COMMANDS, EMBED_COLORS } = require("@root/config");
+const { PREFIX_COMMANDS, EMBED_COLORS } = require("@root/config");
 const { parsePermissions } = require("@helpers/Utils");
 const { timeformat } = require("@helpers/Utils");
 const { getSettings } = require("@schemas/Guild");
@@ -31,11 +31,6 @@ module.exports = {
           return message.safeReply(validation.message);
         }
       }
-    }
-
-    // Owner commands
-    if (cmd.category === "OWNER" && !OWNER_IDS.includes(message.author.id)) {
-      return message.safeReply("This command is only accessible to bot owners");
     }
 
     // check user permissions
@@ -93,14 +88,6 @@ module.exports = {
           });
         }
       }
-    }
-
-    // Owner commands
-    if (cmd.category === "OWNER" && !OWNER_IDS.includes(interaction.user.id)) {
-      return interaction.reply({
-        content: `This command is only accessible to bot owners`,
-        ephemeral: true,
-      });
     }
 
     // user permissions

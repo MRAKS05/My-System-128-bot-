@@ -1,4 +1,4 @@
-const { inviteHandler, greetingHandler } = require("@src/handlers");
+const { inviteHandler } = require("@src/handlers");
 const { getSettings } = require("@schemas/Guild");
 
 /**
@@ -22,8 +22,7 @@ module.exports = async (client, member) => {
   }
 
   // Invite Tracker
-  const inviterData = await inviteHandler.trackLeftMember(guild, member.user);
+  await inviteHandler.trackLeftMember(guild, member.user);
 
-  // Farewell message
-  greetingHandler.sendFarewell(member, inviterData);
+  // Farewell message: custom greeting will be added later
 };

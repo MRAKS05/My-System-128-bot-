@@ -34,31 +34,6 @@ router.get("/:serverID/basic", CheckAuth, async (req, res) => {
   });
 });
 
-router.get("/:serverID/greeting", CheckAuth, async (req, res) => {
-  // Check if the user has the permissions to edit this guild
-  const guild = req.client.guilds.cache.get(req.params.serverID);
-  if (
-    !guild ||
-    !req.userInfos.displayedGuilds ||
-    !req.userInfos.displayedGuilds.find((g) => g.id === req.params.serverID)
-  ) {
-    return res.render("404", {
-      user: req.userInfos,
-      currentURL: `${req.client.config.DASHBOARD.baseURL}/${req.originalUrl}`,
-    });
-  }
-
-  // Fetch guild informations
-  const guildInfos = await utils.fetchGuild(guild.id, req.client, req.user.guilds);
-
-  res.render("manager/greeting", {
-    guild: guildInfos,
-    user: req.userInfos,
-    bot: req.client,
-    currentURL: `${req.client.config.DASHBOARD.baseURL}/${req.originalUrl}`,
-  });
-});
-
 router.post("/:serverID/basic", CheckAuth, async (req, res) => {
   // Check if the user has the permissions to edit this guild
   const guild = req.client.guilds.cache.get(req.params.serverID);
@@ -78,15 +53,6 @@ router.post("/:serverID/basic", CheckAuth, async (req, res) => {
 
   // BASIC CONFIGURATION
   if (Object.prototype.hasOwnProperty.call(data, "basicUpdate")) {
-    if (data.prefix && data.prefix !== settings.prefix) {
-      settings.prefix = data.prefix;
-    }
-
-    data.flag_translation = data.flag_translation === "on" ? true : false;
-    if (data.flag_translation !== (settings.flag_translation.enabled || false)) {
-      settings.flag_translation.enabled = data.flag_translation;
-    }
-
     data.invite_tracking = data.invite_tracking === "on" ? true : false;
     if (data.invite_tracking !== (settings.invite.tracking || false)) {
       settings.invite.tracking = data.invite_tracking;
@@ -192,153 +158,6 @@ router.post("/:serverID/basic", CheckAuth, async (req, res) => {
 
   await settings.save();
   res.redirect(303, `/manage/${guild.id}/basic`);
-});
-
-router.post("/:serverID/greeting", CheckAuth, async (req, res) => {
-  // Check if the user has the permissions to edit this guild
-  const guild = req.client.guilds.cache.get(req.params.serverID);
-  if (
-    !guild ||
-    !req.userInfos.displayedGuilds ||
-    !req.userInfos.displayedGuilds.find((g) => g.id === req.params.serverID)
-  ) {
-    return res.render("404", {
-      user: req.userInfos,
-      currentURL: `${req.client.config.DASHBOARD.baseURL}/${req.originalUrl}`,
-    });
-  }
-
-  const settings = await getSettings(guild);
-  const data = req.body;
-
-  if (Object.prototype.hasOwnProperty.call(data, "welcomeDisable")) {
-    settings.welcome.enabled = false;
-  }
-
-  if (
-    Object.prototype.hasOwnProperty.call(data, "welcomeEnable") ||
-    Object.prototype.hasOwnProperty.call(data, "welcomeUpdate")
-  ) {
-    if (data.content !== settings.welcome.content) {
-      settings.welcome.content = data.content;
-    }
-
-    data.content = data.content.replace(/\r?\n/g, "\\n");
-    if (data.content && data.content !== settings.welcome.content) {
-      settings.welcome.content = data.content;
-    }
-
-    if (data.description !== settings.welcome.embed.description) {
-      settings.welcome.embed.description = data.description;
-    }
-
-    data.description = data.description?.replaceAll(/\r\n/g, "\\n");
-    if (data.description && data.description !== settings.welcome.embed?.description) {
-      settings.welcome.embed.description = data.description;
-    }
-
-    if (data.footer !== settings.welcome.embed.footer) {
-      settings.welcome.embed.footer = data.footer;
-    }
-
-    if (data.footer && data.footer !== settings.welcome.embed?.footer) {
-      settings.welcome.embed.footer = data.footer;
-    }
-
-    if (data.hexcolor !== settings.welcome.embed.hexcolor) {
-      settings.welcome.embed.hexcolor = data.hexcolor;
-    }
-
-    if (data.hexcolor && data.hexcolor !== settings.welcome.embed?.color) {
-      settings.welcome.embed.color = data.hexcolor;
-    }
-
-    if (data.image !== settings.welcome.embed.image) {
-      settings.welcome.embed.image = data.image;
-    }
-
-    if (data.image && data.image !== settings.welcome.embed?.image) {
-      settings.welcome.embed.image = data.image;
-    }
-
-    data.thumbnail = data.thumbnail === "on" ? true : false;
-    if (data.thumbnail !== (settings.welcome.embed?.thumbnail || false)) {
-      settings.welcome.embed.thumbnail = data.thumbnail;
-    }
-
-    data.channel = guild.channels.cache.find((ch) => "#" + ch.name === data.channel)?.id;
-    if (data.channel !== settings.welcome.channel) {
-      settings.welcome.channel = data.channel;
-    }
-
-    if (!settings.welcome.enabled) settings.welcome.enabled = true;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(data, "farewellDisable")) {
-    settings.farewell.enabled = false;
-  }
-
-  if (
-    Object.prototype.hasOwnProperty.call(data, "farewellEnable") ||
-    Object.prototype.hasOwnProperty.call(data, "farewellUpdate")
-  ) {
-    if (data.content !== settings.farewell.content) {
-      settings.farewell.content = data.content;
-    }
-
-    data.content = data.content.replace(/\r?\n/g, "\\n");
-    if (data.content && data.content !== settings.farewell.content) {
-      settings.farewell.content = data.content;
-    }
-
-    if (data.description !== settings.farewell.description) {
-      settings.farewell.description = data.description;
-    }
-
-    data.description = data.description?.replaceAll(/\r\n/g, "\\n");
-    if (data.description && data.description !== settings.farewell.embed?.description) {
-      settings.farewell.embed.description = data.description;
-    }
-
-    if (data.footer !== settings.farewell.footer) {
-      settings.farewell.footer = data.footer;
-    }
-
-    if (data.footer && data.footer !== settings.farewell.embed?.footer) {
-      settings.farewell.embed.footer = data.footer;
-    }
-
-    if (data.hexcolor !== settings.farewell.hexcolor) {
-      settings.farewell.hexcolor = data.hexcolor;
-    }
-
-    if (data.hexcolor && data.hexcolor !== settings.farewell.embed?.color) {
-      settings.farewell.embed.color = data.hexcolor;
-    }
-
-    if (data.image !== settings.farewell.image) {
-      settings.farewell.image = data.image;
-    }
-
-    if (data.image && data.image !== settings.farewell.embed?.image) {
-      settings.farewell.embed.image = data.image;
-    }
-
-    data.thumbnail = data.thumbnail === "on" ? true : false;
-    if (data.thumbnail !== (settings.farewell.embed?.thumbnail || false)) {
-      settings.farewell.embed.thumbnail = data.thumbnail;
-    }
-
-    data.channel = guild.channels.cache.find((ch) => "#" + ch.name === data.channel)?.id;
-    if (data.channel !== settings.farewell.channel) {
-      settings.farewell.channel = data.channel;
-    }
-
-    if (!settings.farewell.enabled) settings.farewell.enabled = true;
-  }
-
-  await settings.save();
-  res.redirect(303, `/manage/${guild.id}/greeting`);
 });
 
 module.exports = router;

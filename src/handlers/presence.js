@@ -3,6 +3,20 @@ const { ActivityType } = require("discord.js");
 let messageIndex = 0;
 
 /**
+ * Format milliseconds into a compact uptime string (e.g. 2h 15m)
+ * @param {number} ms
+ */
+function formatUptime(ms) {
+  const totalMinutes = Math.floor(ms / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+/**
  * @param {import('@src/structures').BotClient} client
  */
 function updatePresence(client) {
@@ -16,6 +30,10 @@ function updatePresence(client) {
   if (message.includes("{members}")) {
     const members = client.guilds.cache.map((g) => g.memberCount).reduce((partial_sum, a) => partial_sum + a, 0);
     message = message.replaceAll("{members}", members);
+  }
+
+  if (message.includes("{uptime}")) {
+    message = message.replaceAll("{uptime}", formatUptime(client.uptime));
   }
 
   const getType = (type) => {
@@ -67,5 +85,5 @@ function updatePresence(client) {
 
 module.exports = function handlePresence(client) {
   updatePresence(client);
-  setInterval(() => updatePresence(client), 10 * 60 * 1000);
+  setInterval(() => updatePresence(client), 60 * 1000);
 };

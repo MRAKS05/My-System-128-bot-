@@ -56,9 +56,6 @@ const Schema = new mongoose.Schema({
       },
     ],
   },
-  flag_translation: {
-    enabled: Boolean,
-  },
   modlog_channel: String,
   max_warn: {
     action: {
@@ -76,30 +73,6 @@ const Schema = new mongoose.Schema({
       channel_id: String,
     },
   ],
-  welcome: {
-    enabled: Boolean,
-    channel: String,
-    content: String,
-    embed: {
-      description: String,
-      color: String,
-      thumbnail: Boolean,
-      footer: String,
-      image: String,
-    },
-  },
-  farewell: {
-    enabled: Boolean,
-    channel: String,
-    content: String,
-    embed: {
-      description: String,
-      color: String,
-      thumbnail: Boolean,
-      footer: String,
-      image: String,
-    },
-  },
   autorole: String,
   suggestions: {
     enabled: Boolean,
@@ -145,6 +118,10 @@ module.exports = {
         },
       });
 
+      await guildData.save();
+    } else if (guildData.prefix !== PREFIX_COMMANDS.DEFAULT_PREFIX) {
+      // this bot uses a fixed prefix - keep existing guild documents in sync
+      guildData.prefix = PREFIX_COMMANDS.DEFAULT_PREFIX;
       await guildData.save();
     }
     cache.add(guild.id, guildData);

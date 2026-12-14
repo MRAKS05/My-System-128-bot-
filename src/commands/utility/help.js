@@ -1,5 +1,5 @@
 const { CommandCategory, BotClient } = require("@src/structures");
-const { EMBED_COLORS } = require("@root/config.js");
+const { EMBED_COLORS, PREFIX_COMMANDS } = require("@root/config.js");
 const {
   EmbedBuilder,
   ActionRowBuilder,
@@ -12,7 +12,7 @@ const {
 } = require("discord.js");
 const { getCommandUsage, getSlashUsage } = require("@handlers/command");
 
-const CMDS_PER_PAGE = 5;
+const CMDS_PER_PAGE = 6;
 const IDLE_TIMEOUT = 30;
 
 /**
@@ -40,63 +40,111 @@ module.exports = {
   },
 
   async messageRun(message, args, data) {
-    let trigger = args[0];
+    const trigger = args[0];
+    const prefix = data.prefix || PREFIX_COMMANDS.DEFAULT_PREFIX;
 
     // !help
     if (!trigger) {
-      const response = await getHelpMenu(message);
+      const response = await getHelpMenu(message, prefix);
       const sentMsg = await message.safeReply(response);
-      return waiter(sentMsg, message.author.id, data.prefix);
+      return waiter(sentMsg, message.author.id, prefix);
     }
 
-    // check if command help (!help cat)
+    // check if command help (!help ban)
     const cmd = message.client.getCommand(trigger);
     if (cmd) {
-      const embed = getCommandUsage(cmd, data.prefix, trigger);
+      const embed = cmd.command?.enabled ? getCommandUsage(cmd, prefix, trigger) : getSlashUsage(cmd);
       return message.safeReply({ embeds: [embed] });
     }
 
-    // No matching command/category found
+    // slash-only command
+    const slashCmd = message.client.slashCommands.get(trigger.toLowerCase());
+    if (slashCmd) {
+      return message.safeReply({ embeds: [getSlashUsage(slashCmd)] });
+    }
+
+    // No matching command found
     await message.safeReply("No matching command found");
   },
 
   async interactionRun(interaction) {
-    let cmdName = interaction.options.getString("command");
+    const cmdName = interaction.options.getString("command");
+    const prefix = PREFIX_COMMANDS.DEFAULT_PREFIX;
 
-    // !help
+    // /help
     if (!cmdName) {
-      const response = await getHelpMenu(interaction);
+      const response = await getHelpMenu(interaction, prefix);
       const sentMsg = await interaction.followUp(response);
-      return waiter(sentMsg, interaction.user.id);
+      return waiter(sentMsg, interaction.user.id, prefix);
     }
 
-    // check if command help (!help cat)
-    const cmd = interaction.client.slashCommands.get(cmdName);
+    // slash command help
+    const slashCmd = interaction.client.slashCommands.get(cmdName.toLowerCase());
+    if (slashCmd) {
+      return interaction.followUp({ embeds: [getSlashUsage(slashCmd)] });
+    }
+
+    // prefix-only command help
+    const cmd = interaction.client.getCommand(cmdName.toLowerCase());
     if (cmd) {
-      const embed = getSlashUsage(cmd);
-      return interaction.followUp({ embeds: [embed] });
+      return interaction.followUp({ embeds: [getCommandUsage(cmd, prefix, cmdName)] });
     }
 
-    // No matching command/category found
+    // No matching command found
     await interaction.followUp("No matching command found");
   },
 };
 
 /**
- * @param {CommandInteraction} interaction
+ * Collect every loaded command (prefix + slash) grouped by category
+ * @param {BotClient} client
+ * @returns {Map<string, Map<string, object>>}
  */
-async function getHelpMenu({ client, guild }) {
-  // Menu Row
-  const options = [];
-  for (const [k, v] of Object.entries(CommandCategory)) {
-    if (v.enabled === false) continue;
-    options.push({
-      label: v.name,
-      value: k,
-      description: `View commands in ${v.name} category`,
-      emoji: v.emoji,
-    });
-  }
+function collectCommands(client) {
+  const map = new Map();
+
+  const add = (cmd) => {
+    if (!cmd?.category) return;
+    if (!map.has(cmd.category)) map.set(cmd.category, new Map());
+    map.get(cmd.category).set(cmd.name, cmd);
+  };
+
+  client.commands.forEach(add);
+  client.slashCommands.forEach(add);
+
+  return map;
+}
+
+/**
+ * Returns the categories that actually have commands, in display order
+ * @param {BotClient} client
+ */
+function getAvailableCategories(client) {
+  const map = collectCommands(client);
+
+  return Object.keys(CommandCategory)
+    .filter((key) => map.has(key) && CommandCategory[key].enabled !== false && !CommandCategory[key].hidden)
+    .map((key) => ({
+      key,
+      ...CommandCategory[key],
+      commands: Array.from(map.get(key).values()),
+    }));
+}
+
+/**
+ * @param {CommandInteraction | Message} source
+ * @param {string} prefix
+ */
+async function getHelpMenu({ client, guild }, prefix) {
+  const categories = getAvailableCategories(client);
+  const totalCommands = categories.reduce((sum, cat) => sum + cat.commands.length, 0);
+
+  const options = categories.map((cat) => ({
+    label: `${cat.name} (${cat.commands.length})`,
+    description: `View ${cat.name} commands`,
+    value: cat.key,
+    emoji: cat.emoji,
+  }));
 
   const menuRow = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
@@ -119,8 +167,12 @@ async function getHelpMenu({ client, guild }) {
     .setThumbnail(client.user.displayAvatarURL())
     .setDescription(
       "**About Me:**\n" +
-        `Hello I am ${guild.members.me.displayName}!\n` +
-        "Chilling Domain's exclusive multipurpose discord bot"
+        `Hello I am ${guild.members.me?.displayName || client.user.username}!\n` +
+        "Chilling Domain's exclusive multipurpose discord bot\n\n" +
+        `**Prefix:** \`${prefix}\`\n` +
+        "**Slash Commands:** `/`\n" +
+        `**Commands:** ${totalCommands} in ${categories.length} categories\n\n` +
+        "Select a category from the menu below to see every command inside it."
     );
 
   return {
@@ -154,7 +206,7 @@ const waiter = (msg, userId, prefix) => {
     switch (response.customId) {
       case "help-menu": {
         const cat = response.values[0].toUpperCase();
-        arrEmbeds = prefix ? getMsgCategoryEmbeds(msg.client, cat, prefix) : getSlashCategoryEmbeds(msg.client, cat);
+        arrEmbeds = getCategoryEmbeds(msg.client, cat, prefix);
         currentPage = 0;
 
         // Buttons Row
@@ -191,153 +243,61 @@ const waiter = (msg, userId, prefix) => {
 };
 
 /**
- * Returns an array of message embeds for a particular command category [SLASH COMMANDS]
- * @param {BotClient} client
- * @param {string} category
- */
-function getSlashCategoryEmbeds(client, category) {
-  let collector = "";
-
-  // For IMAGE Category
-  if (category === "IMAGE") {
-    client.slashCommands
-      .filter((cmd) => cmd.category === category)
-      .forEach((cmd) => (collector += `\`/${cmd.name}\`\n ❯ ${cmd.description}\n\n`));
-
-    const availableFilters = client.slashCommands
-      .get("filter")
-      .slashCommand.options[0].choices.map((ch) => ch.name)
-      .join(", ");
-
-    const availableGens = client.slashCommands
-      .get("generator")
-      .slashCommand.options[0].choices.map((ch) => ch.name)
-      .join(", ");
-
-    collector +=
-      "**Available Filters:**\n" + `${availableFilters}` + `*\n\n**Available Generators**\n` + `${availableGens}`;
-
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
-      .setDescription(collector);
-
-    return [embed];
-  }
-
-  // For REMAINING Categories
-  const commands = Array.from(client.slashCommands.filter((cmd) => cmd.category === category).values());
-
-  if (commands.length === 0) {
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
-      .setDescription("No commands in this category");
-
-    return [embed];
-  }
-
-  const arrSplitted = [];
-  const arrEmbeds = [];
-
-  while (commands.length) {
-    let toAdd = commands.splice(0, commands.length > CMDS_PER_PAGE ? CMDS_PER_PAGE : commands.length);
-
-    toAdd = toAdd.map((cmd) => {
-      const subCmds = cmd.slashCommand.options?.filter((opt) => opt.type === ApplicationCommandOptionType.Subcommand);
-      const subCmdsString = subCmds?.map((s) => s.name).join(", ");
-
-      return `\`/${cmd.name}\`\n ❯ **Description**: ${cmd.description}\n ${
-        !subCmds?.length ? "" : `❯ **SubCommands [${subCmds?.length}]**: ${subCmdsString}\n`
-      } `;
-    });
-
-    arrSplitted.push(toAdd);
-  }
-
-  arrSplitted.forEach((item, index) => {
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
-      .setDescription(item.join("\n"))
-      .setFooter({ text: `page ${index + 1} of ${arrSplitted.length}` });
-    arrEmbeds.push(embed);
-  });
-
-  return arrEmbeds;
-}
-
-/**
- * Returns an array of message embeds for a particular command category [MESSAGE COMMANDS]
+ * Returns an array of embeds listing every command in a category
  * @param {BotClient} client
  * @param {string} category
  * @param {string} prefix
  */
-function getMsgCategoryEmbeds(client, category, prefix) {
-  let collector = "";
-
-  // For IMAGE Category
-  if (category === "IMAGE") {
-    client.commands
-      .filter((cmd) => cmd.category === category)
-      .forEach((cmd) =>
-        cmd.command.aliases.forEach((alias) => {
-          collector += `\`${alias}\`, `;
-        })
-      );
-
-    collector +=
-      "\n\nYou can use these image commands in following formats\n" +
-      `**${prefix}cmd:** Picks message authors avatar as image\n` +
-      `**${prefix}cmd <@member>:** Picks mentioned members avatar as image\n` +
-      `**${prefix}cmd <url>:** Picks image from provided URL\n` +
-      `**${prefix}cmd [attachment]:** Picks attachment image`;
-
-    const embed = new EmbedBuilder()
-      .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
-      .setDescription(collector);
-
-    return [embed];
-  }
-
-  // For REMAINING Categories
-  const commands = client.commands.filter((cmd) => cmd.category === category);
+function getCategoryEmbeds(client, category, prefix) {
+  const map = collectCommands(client);
+  const commands = Array.from((map.get(category) || new Map()).values()).sort((a, b) => a.name.localeCompare(b.name));
+  const meta = CommandCategory[category] || { name: category };
 
   if (commands.length === 0) {
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
+      .setThumbnail(meta.image)
+      .setAuthor({ name: `${meta.name} Commands` })
       .setDescription("No commands in this category");
 
     return [embed];
   }
 
-  const arrSplitted = [];
-  const arrEmbeds = [];
+  const prefixNames = new Set(client.commands.map((cmd) => cmd.name));
+  const slashNames = new Set(client.slashCommands.keys());
 
+  const pages = [];
   while (commands.length) {
-    let toAdd = commands.splice(0, commands.length > CMDS_PER_PAGE ? CMDS_PER_PAGE : commands.length);
-    toAdd = toAdd.map((cmd) => `\`${prefix}${cmd.name}\`\n ❯ ${cmd.description}\n`);
-    arrSplitted.push(toAdd);
+    pages.push(commands.splice(0, CMDS_PER_PAGE));
   }
 
-  arrSplitted.forEach((item, index) => {
+  const arrEmbeds = [];
+  for (const [index, page] of pages.entries()) {
+    const lines = page.map((cmd) => {
+      const invokes = [];
+      if (prefixNames.has(cmd.name)) invokes.push(`\`${prefix}${cmd.name}\``);
+      if (slashNames.has(cmd.name)) invokes.push(`\`/${cmd.name}\``);
+
+      let block = `${invokes.join(" • ")}\n ❯ ${cmd.description}`;
+
+      if (prefixNames.has(cmd.name) && cmd.command?.aliases?.length) {
+        block += `\n ❯ **Aliases:** ${cmd.command.aliases.map((alias) => `\`${alias}\``).join(", ")}`;
+      }
+
+      return block;
+    });
+
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLORS.BOT_EMBED)
-      .setThumbnail(CommandCategory[category]?.image)
-      .setAuthor({ name: `${category} Commands` })
-      .setDescription(item.join("\n"))
+      .setThumbnail(meta.image)
+      .setAuthor({ name: `${meta.emoji ? `${meta.emoji} ` : ""}${meta.name} Commands` })
+      .setDescription(lines.join("\n\n"))
       .setFooter({
-        text: `page ${index + 1} of ${arrSplitted.length} | Type ${prefix}help <command> for more command information`,
+        text: `page ${index + 1} of ${pages.length} | ${prefix}help <command> for more command information`,
       });
+
     arrEmbeds.push(embed);
-  });
+  }
 
   return arrEmbeds;
 }

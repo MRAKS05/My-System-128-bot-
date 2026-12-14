@@ -1,4 +1,4 @@
-const { inviteHandler, greetingHandler } = require("@src/handlers");
+const { inviteHandler } = require("@src/handlers");
 const { getSettings } = require("@schemas/Guild");
 
 /**
@@ -27,8 +27,7 @@ module.exports = async (client, member) => {
   }
 
   // Check if invite tracking is enabled
-  const inviterData = settings.invite.tracking ? await inviteHandler.trackJoinedMember(member) : {};
+  if (settings.invite.tracking) await inviteHandler.trackJoinedMember(member);
 
-  // Send welcome message
-  greetingHandler.sendWelcome(member, inviterData);
+  // Welcome message: custom greeting will be added later
 };

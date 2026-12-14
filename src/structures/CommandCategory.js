@@ -12,11 +12,6 @@ module.exports = {
     image: "https://icons.iconarchive.com/icons/dakirby309/simply-styled/256/Settings-icon.png",
     emoji: "🤖",
   },
-  ANIME: {
-    name: "Anime",
-    image: "https://wallpaperaccess.com/full/5680679.jpg",
-    emoji: "🎨",
-  },
   ECONOMY: {
     name: "Economy",
     enabled: config.ECONOMY.ENABLED,
@@ -63,11 +58,6 @@ module.exports = {
     image: "https://icons.iconarchive.com/icons/wwalczyszyn/iwindows/256/Music-Library-icon.png",
     emoji: "🎵",
   },
-  OWNER: {
-    name: "Owner",
-    image: "https://www.pinclipart.com/picdir/middle/531-5318253_web-designing-icon-png-clipart.png",
-    emoji: "🤴",
-  },
   SOCIAL: {
     name: "Social",
     image: "https://icons.iconarchive.com/icons/dryicons/aesthetica-2/128/community-users-icon.png",
@@ -88,6 +78,7 @@ module.exports = {
   TICKET: {
     name: "Ticket",
     enabled: config.TICKET.ENABLED,
+    hidden: true, // enabled but not shown in the help menu
     image: "https://icons.iconarchive.com/icons/custom-icon-design/flatastic-2/512/ticket-icon.png",
     emoji: "🎫",
   },

@@ -3,7 +3,7 @@
 Exclusive multipurpose Discord bot for the **Chilling Domain** server, built on discord.js v14.
 
 - **Guild-locked:** only works inside Chilling Domain (whitelisted in `config.js` via `GUILD_ONLY`).
-- **Prefix:** `s!` (default, configurable per guild with `s!setprefix`).
+- **Prefix:** `s!` (fixed in `config.js` — not changeable per guild).
 - **Slash commands:** enabled and registered to the Chilling Domain guild.
 - **Dashboard:** optional web dashboard is included but disabled by default.
 
@@ -31,11 +31,11 @@ After changing commands, restart the bot so slash commands re-register to the gu
 
 - **Moderation:** ban, unban, timeout, warn, purge, voice moderation, setnick, etc.
 - **Auto Moderation:** anti-spam, anti-massmention, anti-ghostping, auto-delete, strikes.
-- **Admin Configuration:** welcome/farewell, autorole, counters, reaction roles, setprefix, modlog.
+- **Admin Configuration:** autorole, counters, reaction roles, modlog.
 - **Information:** user, channel, role, guild info, avatar, bot stats and uptime.
-- **Utility:** help, translate, bigemoji, weather, urban, paste and more.
-- **Social:** reputation system (`rep`, `rep give`, `rep view`).
-- **Fun & Anime:** memes, facts, animal images, reaction commands, games.
+- **Utility:** help, translate, bigemoji, github and more.
+- **Social:** reputation system (`rep`, `rep give`, `rep view`) and anime reactions (`hug`, `kiss`, `cuddle`, `pat`, ...).
+- **Fun:** memes, facts, animal images, coin/text flip, games.
 - **Invite Tracking:** track invites and reward inviters with roles.
 - **Stats & Levels:** XP, levels and leaderboards.
 - **Suggestions:** suggest, approve/deny and manage suggestion channels.
