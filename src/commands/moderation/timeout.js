@@ -1,4 +1,5 @@
 const { timeoutTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 const ems = require("enhanced-ms");
 
@@ -73,7 +74,7 @@ module.exports = {
 async function timeout(issuer, target, ms, reason) {
   if (isNaN(ms)) return "Please provide a valid duration. Example: 1d/1h/1m/1s";
   const response = await timeoutTarget(issuer, target, ms, reason);
-  if (typeof response === "boolean") return `${target.user.username} is timed out!`;
+  if (typeof response === "boolean") return getModResponse("timeout", target.user.username);
   if (response === "BOT_PERM") return `I do not have permission to timeout ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to timeout ${target.user.username}`;
   else if (response === "ALREADY_TIMEOUT") return `${target.user.username} is already timed out!`;

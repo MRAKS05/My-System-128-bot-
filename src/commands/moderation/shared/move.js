@@ -1,9 +1,10 @@
 const { moveTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 
 module.exports = async ({ member }, target, reason, channel) => {
   const response = await moveTarget(member, target, reason, channel);
   if (typeof response === "boolean") {
-    return `${target.user.username} was successfully moved to: ${channel}`;
+    return getModResponse("move", target.user.username, channel.toString());
   }
   if (response === "MEMBER_PERM") {
     return `You do not have permission to disconnect ${target.user.username}`;

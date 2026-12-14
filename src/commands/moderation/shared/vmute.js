@@ -1,9 +1,10 @@
 const { vMuteTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 
 module.exports = async ({ member }, target, reason) => {
   const response = await vMuteTarget(member, target, reason);
   if (typeof response === "boolean") {
-    return `${target.user.username}'s voice is muted in this server`;
+    return getModResponse("vmute", target.user.username);
   }
   if (response === "MEMBER_PERM") {
     return `You do not have permission to voice mute ${target.user.username}`;

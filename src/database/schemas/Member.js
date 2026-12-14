@@ -15,6 +15,10 @@ const Schema = new mongoose.Schema(
     member_id: ReqString,
     strikes: { type: Number, default: 0 },
     warnings: { type: Number, default: 0 },
+    afk: {
+      reason: String,
+      since: Date,
+    },
     invite_data: {
       inviter: String,
       code: String,

@@ -1,9 +1,10 @@
 const { disconnectTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 
 module.exports = async ({ member }, target, reason) => {
   const response = await disconnectTarget(member, target, reason);
   if (typeof response === "boolean") {
-    return `${target.user.username} is disconnected from the voice channel`;
+    return getModResponse("disconnect", target.user.username);
   }
   if (response === "MEMBER_PERM") {
     return `You do not have permission to disconnect ${target.user.username}`;

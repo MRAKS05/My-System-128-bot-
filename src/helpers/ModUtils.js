@@ -4,6 +4,7 @@ const { MODERATION } = require("@root/config");
 // Utils
 const { containsLink } = require("@helpers/Utils");
 const { error } = require("@helpers/Logger");
+const { notifyTarget } = require("@helpers/ModResponses");
 
 // Schemas
 const { getSettings } = require("@schemas/Guild");
@@ -283,6 +284,7 @@ module.exports = class ModUtils {
       }
 
       await memberDb.save();
+      await notifyTarget(target, { guild: issuer.guild, action: "warn", reason });
       return true;
     } catch (ex) {
       error("warnTarget", ex);
@@ -304,6 +306,7 @@ module.exports = class ModUtils {
 
     try {
       await target.timeout(ms, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "timeout", reason, duration: ms });
       logModeration(issuer, target, reason, "Timeout");
       return true;
     } catch (ex) {
@@ -325,6 +328,7 @@ module.exports = class ModUtils {
 
     try {
       await target.timeout(null, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "untimeout", reason });
       logModeration(issuer, target, reason, "UnTimeout");
       return true;
     } catch (ex) {
@@ -344,6 +348,7 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
+      await notifyTarget(target, { guild: issuer.guild, action: "kick", reason });
       await target.kick(reason);
       logModeration(issuer, target, reason, "Kick");
       return true;
@@ -364,6 +369,7 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
+      await notifyTarget(target, { guild: issuer.guild, action: "softban", reason });
       await target.ban({ deleteMessageDays: 7, reason });
       await issuer.guild.members.unban(target.user);
       logModeration(issuer, target, reason, "Softban");
@@ -387,6 +393,7 @@ module.exports = class ModUtils {
     if (targetMem && !memberInteract(issuer.guild.members.me, targetMem)) return "BOT_PERM";
 
     try {
+      await notifyTarget(target, { guild: issuer.guild, action: "ban", reason });
       await issuer.guild.bans.create(target.id, { days: 0, reason });
       logModeration(issuer, target, reason, "Ban");
       return true;
@@ -405,6 +412,7 @@ module.exports = class ModUtils {
   static async unBanTarget(issuer, target, reason) {
     try {
       await issuer.guild.bans.remove(target, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "unban", reason });
       logModeration(issuer, target, reason, "UnBan");
       return true;
     } catch (ex) {
@@ -428,6 +436,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.setMute(true, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "vmute", reason });
       logModeration(issuer, target, reason, "Vmute");
       return true;
     } catch (ex) {
@@ -451,6 +460,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.setMute(false, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "vunmute", reason });
       logModeration(issuer, target, reason, "Vmute");
       return true;
     } catch (ex) {
@@ -474,6 +484,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.setDeaf(true, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "deafen", reason });
       logModeration(issuer, target, reason, "Deafen");
       return true;
     } catch (ex) {
@@ -497,6 +508,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.setDeaf(false, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "undeafen", reason });
       logModeration(issuer, target, reason, "unDeafen");
       return true;
     } catch (ex) {
@@ -519,6 +531,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.disconnect(reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "disconnect", reason });
       logModeration(issuer, target, reason, "Disconnect");
       return true;
     } catch (ex) {
@@ -545,6 +558,7 @@ module.exports = class ModUtils {
 
     try {
       await target.voice.setChannel(channel, reason);
+      await notifyTarget(target, { guild: issuer.guild, action: "move", reason });
       logModeration(issuer, target, reason, "Move", { channel });
       return true;
     } catch (ex) {

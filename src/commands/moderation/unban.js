@@ -1,4 +1,5 @@
 const { unBanTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 const {
   ActionRowBuilder,
   StringSelectMenuBuilder,
@@ -92,7 +93,10 @@ async function getMatchingBans(guild, match) {
     new StringSelectMenuBuilder().setCustomId("unban-menu").setPlaceholder("Choose a user to unban").addOptions(options)
   );
 
-  return { content: "Please select a user you wish to unban", components: [menuRow] };
+  return {
+    content: "`SYSTEM 128 // UNBAN SELECTOR`\n> Select a target to restore access.",
+    components: [menuRow],
+  };
 }
 
 /**
@@ -114,12 +118,18 @@ async function waitForBan(issuer, reason, sent) {
     const user = await issuer.client.users.fetch(userId, { cache: true });
 
     const status = await unBanTarget(issuer, user, reason);
-    if (typeof status === "boolean") return sent.edit({ content: `${user.username} is un-banned!`, components: [] });
-    else return sent.edit({ content: `Failed to unban ${user.username}`, components: [] });
+    if (typeof status === "boolean") {
+      return sent.edit({ content: getModResponse("unban", user.username), components: [] });
+    } else {
+      return sent.edit({
+        content: `SYSTEM 128 // UNBAN FAILED — ${user.username} could not be restored.`,
+        components: [],
+      });
+    }
   });
 
   // collect user and unban
   collector.on("end", async (collected) => {
-    if (collected.size === 0) return sent.edit("Oops! Timed out. Try again later.");
+    if (collected.size === 0) return sent.edit("SYSTEM 128 // UNBAN TIMEOUT — no selection received.");
   });
 }

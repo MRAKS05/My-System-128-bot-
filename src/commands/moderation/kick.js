@@ -1,4 +1,5 @@
 const { kickTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -53,7 +54,7 @@ module.exports = {
 
 async function kick(issuer, target, reason) {
   const response = await kickTarget(issuer, target, reason);
-  if (typeof response === "boolean") return `${target.user.username} is kicked!`;
+  if (typeof response === "boolean") return getModResponse("kick", target.user.username);
   if (response === "BOT_PERM") return `I do not have permission to kick ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to kick ${target.user.username}`;
   else return `Failed to kick ${target.user.username}`;

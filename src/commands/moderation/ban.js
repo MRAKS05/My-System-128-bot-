@@ -1,4 +1,5 @@
 const { banTarget } = require("@helpers/ModUtils");
+const { getModResponse } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -58,7 +59,7 @@ module.exports = {
  */
 async function ban(issuer, target, reason) {
   const response = await banTarget(issuer, target, reason);
-  if (typeof response === "boolean") return `${target.username} is banned!`;
+  if (typeof response === "boolean") return getModResponse("ban", target.username);
   if (response === "BOT_PERM") return `I do not have permission to ban ${target.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to ban ${target.username}`;
   else return `Failed to ban ${target.username}`;
