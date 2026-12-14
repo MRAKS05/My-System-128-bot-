@@ -116,6 +116,11 @@ module.exports = {
     MESSAGE: ["😎 Looking over Chilling Domain channels • {uptime}"],
   },
 
+  ONLINE_NOTIFICATION: {
+    ENABLED: true, // Post a cool message when the bot comes online
+    CHANNEL_ID: "", // Channel ID where the online message is posted
+  },
+
   STATS: {
     ENABLED: false,
     XP_COOLDOWN: 5, // Cooldown in seconds between messages
