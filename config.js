@@ -1,12 +1,17 @@
 module.exports = {
   OWNER_IDS: ["1445353951687081996"], // Bot owner ID's
-  SUPPORT_SERVER: "", // Your bot support server
+  // This bot is exclusive to Chilling Domain. Add more guild IDs here if needed.
+  GUILD_ONLY: {
+    ENABLED: true, // Only respond in / stay in the guilds listed below
+    GUILD_IDS: ["1567306619799474316"],
+  },
+  SUPPORT_SERVER: "", // Not used - this bot is exclusive to Chilling Domain
   PREFIX_COMMANDS: {
     ENABLED: true, // Enable/Disable prefix commands
-    DEFAULT_PREFIX: "!", // Default prefix for the bot
+    DEFAULT_PREFIX: "s!", // Default prefix for the bot
   },
   INTERACTIONS: {
-    SLASH: false, // Should the interactions be enabled
+    SLASH: true, // Should the interactions be enabled
     CONTEXT: false, // Should contexts be enabled
     GLOBAL: false, // Should the interactions be registered globally
     TEST_GUILD_ID: "1567306619799474316", // Guild ID where the interactions should be registered. [** Test you commands here first **]
@@ -24,7 +29,7 @@ module.exports = {
     MEMBERS: 10000,
   },
   MESSAGES: {
-    API_ERROR: "Unexpected Backend Error! Try again later or contact support server",
+    API_ERROR: "Unexpected Backend Error! Try again later",
   },
 
   // PLUGINS

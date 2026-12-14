@@ -1,5 +1,5 @@
 const { commandHandler, automodHandler, statsHandler } = require("@src/handlers");
-const { PREFIX_COMMANDS } = require("@root/config");
+const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 
 /**
@@ -8,6 +8,7 @@ const { getSettings } = require("@schemas/Guild");
  */
 module.exports = async (client, message) => {
   if (!message.guild || message.author.bot) return;
+  if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(message.guild.id)) return;
   const settings = await getSettings(message.guild);
 
   // command handler

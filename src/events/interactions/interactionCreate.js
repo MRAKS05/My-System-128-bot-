@@ -1,6 +1,7 @@
 const { getSettings } = require("@schemas/Guild");
 const { commandHandler, contextHandler, statsHandler, suggestionHandler, ticketHandler } = require("@src/handlers");
 const { InteractionType } = require("discord.js");
+const { GUILD_ONLY } = require("@root/config");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -10,6 +11,12 @@ module.exports = async (client, interaction) => {
   if (!interaction.guild) {
     return interaction
       .reply({ content: "Command can only be executed in a discord server", ephemeral: true })
+      .catch(() => {});
+  }
+
+  if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(interaction.guild.id)) {
+    return interaction
+      .reply({ content: "This bot is exclusive to Chilling Domain", ephemeral: true })
       .catch(() => {});
   }
 

@@ -1,9 +1,9 @@
 {
   "name": "discord-js-bot",
   "version": "5.6.0",
-  "description": "An open-source, multipurpose discord bot built using discord-js",
+  "description": "Chilling Domain's exclusive multipurpose Discord bot (discord.js v14)",
   "main": "bot.js",
-  "author": "Sai Teja M",
+  "author": "MRAKS05",
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
@@ -13,15 +13,15 @@
     "start": "node .",
     "format": "prettier --write src",
     "docker:package": "tar -cf discord-js-bot.tar dashboard logs src bot.js config.js dockerfile package.json package-lock.json",
-    "docker:build": "docker build -t saitejamadha/discord-js-bot:5.6.0 ."
+    "docker:build": "docker build -t system-128-bot ."
   },
-  "homepage": "https://github.com/saiteja-madha/discord-js-bot#readme",
+  "homepage": "https://github.com/MRAKS05/My-System-128-bot-#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/saiteja-madha/discord-js-bot.git"
+    "url": "git+https://github.com/MRAKS05/My-System-128-bot-.git"
   },
   "bugs": {
-    "url": "https://github.com/saiteja-madha/discord-js-bot/issues"
+    "url": "https://github.com/MRAKS05/My-System-128-bot-/issues"
   },
   "dependencies": {
     "@lavaclient/queue": "^2.1.1",

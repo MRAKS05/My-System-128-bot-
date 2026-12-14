@@ -1,5 +1,6 @@
 const { EmbedBuilder } = require("discord.js");
 const { getSettings: registerGuild } = require("@schemas/Guild");
+const { GUILD_ONLY } = require("@root/config");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -7,6 +8,13 @@ const { getSettings: registerGuild } = require("@schemas/Guild");
  */
 module.exports = async (client, guild) => {
   if (!guild.available) return;
+
+  // This bot is exclusive - leave any guild that is not whitelisted
+  if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(guild.id)) {
+    client.logger.log(`Leaving unauthorized guild: ${guild.name} (${guild.id})`);
+    return guild.leave().catch(() => {});
+  }
+
   if (!guild.members.cache.has(guild.ownerId)) await guild.fetchOwner({ cache: true }).catch(() => {});
   client.logger.log(`Guild Joined: ${guild.name} Members: ${guild.memberCount}`);
   await registerGuild(guild);

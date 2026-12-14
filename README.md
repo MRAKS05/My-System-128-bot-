@@ -1,161 +1,58 @@
-<h1 align="center">
-  <br>
-  <a href="https://github.com/saiteja-madha"><img src="./docs/.gitbook/assets/logo.png" height="200" alt="Discord.js v14 Bot"></a>
-  <br>
-  Discord.js v14 Bot
-  <br>
-</h1>
+# Chilling Domain Bot
 
-<p align="center">Admin, AutoMod, Anime, Economy, Fun, Giveaway, Image, Invite, Information, Moderation, Music, Owner, Social, Statistics, Suggestion, Ticket, Utility and More...</p>
+Exclusive multipurpose Discord bot for the **Chilling Domain** server, built on discord.js v14.
 
-<br>
-
-<p align="center">
-  <a href="#-resource-links">Resource Links</a>
-  •
-  <a href="#-prerequisites">Prerequisites</a>
-  •
-  <a href="#-getting-started">Getting Started</a>
-  •
-  <a href="#-features">Features</a>
-  •
-  <a href="#-contributing">Contributing</a>
-</p>
-
-<br>
-
-## 🔗 Resource Links
-
-- 🌐 Bot Website: [Visit Here](https://strangebot.fun)
-- 🤖 Demo Bot: [Invite Here](https://discord.com/oauth2/authorize?client_id=1013236808353599488&permissions=397602323830&scope=bot%20applications.commands)
-- 🤝 Support Server: [Join Here](https://discord.gg/2gPy75zgbW)
-- 🐳 Docker Image: [Hub](https://hub.docker.com/r/saitejamadha/discord-js-bot)
-- 💻 Replit: [Fork Here](https://replit.com/@saiteja-madha/discord-js-bot)
+- **Guild-locked:** only works inside Chilling Domain (whitelisted in `config.js` via `GUILD_ONLY`).
+- **Prefix:** `s!` (default, configurable per guild with `s!setprefix`).
+- **Slash commands:** enabled and registered to the Chilling Domain guild.
+- **Dashboard:** optional web dashboard is included but disabled by default.
 
 ## 📦 Prerequisites
 
-- [Node.js](https://nodejs.org/en/) v16.11.0 or higher
+- [Node.js](https://nodejs.org/en/) v18 or higher
 - [Git](https://git-scm.com/downloads)
 - [MongoDB](https://www.mongodb.com)
 
-## 🚀 Getting Started
+## 🚀 Setup
 
-- Open the terminal and run the following commands
-
-```
-git clone https://github.com/saiteja-madha/discord-js-bot.git
-cd discord-js-bot
+```bash
+git clone https://github.com/MRAKS05/My-System-128-bot-.git
+cd My-System-128-bot-
 npm install
 ```
 
-- Wait for all the dependencies to be installed
-- Rename `.env.example` to `.env` and fill the values
-- Optionally edit `config.js`
-- Type `npm run start` to start the bot
+1. Copy `.env.example` to `.env` and fill in `BOT_TOKEN` and `MONGO_CONNECTION` (plus optional values).
+2. Check `config.js` — `GUILD_ONLY.GUILD_IDS` must contain the Chilling Domain guild ID.
+3. Start the bot with `npm run start`.
 
-If you need any additional help, make sure to read our guides [here](docs/additional/installation.md)
+After changing commands, restart the bot so slash commands re-register to the guild.
 
-<br>
+## ✨ Features
 
-<h1 align="center"> ✨ Features ✨ </h1>
+- **Moderation:** ban, unban, timeout, warn, purge, voice moderation, setnick, etc.
+- **Auto Moderation:** anti-spam, anti-massmention, anti-ghostping, auto-delete, strikes.
+- **Admin Configuration:** welcome/farewell, autorole, counters, reaction roles, setprefix, modlog.
+- **Information:** user, channel, role, guild info, avatar, bot stats and uptime.
+- **Utility:** help, translate, bigemoji, weather, urban, paste and more.
+- **Social:** reputation system (`rep`, `rep give`, `rep view`).
+- **Fun & Anime:** memes, facts, animal images, reaction commands, games.
+- **Invite Tracking:** track invites and reward inviters with roles.
+- **Stats & Levels:** XP, levels and leaderboards.
+- **Suggestions:** suggest, approve/deny and manage suggestion channels.
+- **Tickets:** category-based ticket system with staff roles.
+- **Giveaways:** role-restricted, customizable giveaways.
+- **Economy:** bank, daily, beg, gamble and transfers.
+- **Music (optional):** Lavalink-based playback with filters (needs a Lavalink node).
+- **Image Manipulation (optional):** avatar effects and image generation (needs an API key).
+- **Dashboard (optional):** web panel for per-guild settings (needs Mongo, secrets and express).
 
-### 📡 **Advanced Dashboard**
+> Music, image, dashboard and other plugins are off by default. Enable only the ones you want in `config.js`.
 
-- Manage your servers and make your server-specific settings!
-- Make custom adjustments easy!
+## 🙏 Credits
 
-### 🛑 **Powerful Moderation:**
-
-- **Moderation Commands.** <br /> _Commands:_ `ban`, `unban`, `timeout`, `voice moderation`, `deafen`, `move`, `warn`, `setnick`, ...
-- **Multi-Function Purge Commands.** <br /> _Commands:_ `purge`, `purge attach`, `purge bots`, `purge links`, `purge token`, `purge user`, ...
-
-### 🤖 **Auto Moderation:**
-
-- **Anti system** <br /> _Commands:_ `anti ghostping`, `anti spam`, `anti massmention`, ...
-- **Auto Delete system** <br /> _Commands:_ `autodelete attachments`, `autodelete invites`, `autodelete links`, `autodelete maxlines`, ...
-- **AutoMod system** <br /> _Commands:_ `automod status`, `automod strikes`, `automod action`, `automod debug`, `automod whitelist`, ...
-
-### ⚙️ **Admin Configuration:**
-
-- **Let a bot be the server's assistant!** <br /> _Commands:_ `autorole`, `farewell`, `welcome`, `counters`, `flag translation`, `reaction roles`, ...
-- **Make custom settings for your own server.** <br /> _Commands:_ `setprefix`, `maxwarns`, `modlog`...
-
-### 💁 **Information Gathering:**
-
-- **User Context Interactions**
-- **Advanced Information** Get deep information about a user, channel, role, etc.
-
-### 🎵 **Music:**
-
-- **LossLess Music!** Enjoy high quality lossless music
-- **Multi-Platform** Play music from YouTube, SoundCloud, Spotify, and more
-- **Filters** Apply filters to your music and spice it up
-
-### 🎉 **Giveaways:**
-
-- **Easy to use** Create giveaways with ease
-- **Role specific** giveaways
-- **Customizable** Customize the giveaway to your liking
-- **Limitless** Create unlimited giveaways
-
-### 🫂 **Social Content:**
-
-- **You Have A CV In Each Server-Specific Bot!** <br /> _Commands:_ `rep`, `rep view`...
-- **Do You Love Someone?** <br /> _Commands:_ `rep give`...
-
-### 🎟 **Ticket System:**
-
-- **Make Supporting Members A Breeze With Tickets!** <br/> Highly customizable ticket system with staff roles
-- **Multiple Categories** <br/> Don't Want The Tickets To Be Everywhere? Categorize them using select menus
-
-### 📉 **Stats Tracking:**
-
-- **Levelling** Track your server's activity with a level system
-- **Leaderboards** See who is the most active user in your server
-- **Customizable System** Configure the levelup message, rank cards to your liking
-
-### 🙋‍♂️ **Suggestions:**
-
-- **Get Suggestions From Server Members To Help Your Server Become The Best!** <br /> _Commands:_ `suggest`, `suggestion`...
-- **Accept Or Decline The Suggestions And Customize Them To The Max!** <br /> _Commands:_ `suggestion status`, `suggestion channel`, `suggestion appch`, `suggestion rejch`, `suggestion approve`, `suggestion staffadd`, `suggestion staffremove`...
-
-### ⚒️ **Utility Commands:**
-
-- **Need Some Help With Something? Use The Utility Commands To Find Out The Answer To It** <br /> _Commands:_ `bigemoji`, `covid`, `pokedex`, `urban`, `weather`, ...
-- **Need Help With Some More Stuff?** <br /> _Commands:_ `help`, `proxies`, `translate`, `paste`, ...
-
-### ⭐ **Anime Content:**
-
-- **Love Anime? Express Your Love To Someone Using The React Commands** <br /> _Commands:_ `react`, `hug`, `kiss`, `cuddle`, `pat`, `poke`, `slap`, `smug`, ...
-
-### 🪙 **Economy System:**
-
-- **Want To Become Richest? Use The Economy Commands!** <br /> _Commands:_ `bank`, `daily`, `beg`, `gamble`...
-- **Give People Money, Check Your Balance, Or Just Flex!** <br /> _Commands:_ `bank balance`, `bank deposit`, `bank withdraw`, `bank transfer`, ...
-
-### 😁 **Fun Commands:**
-
-- **Have Some Fun In Your Server!** <br /> _Commands:_ `animal`, `facts`, `meme`, `flip`, ...
-- **Play Games And Enjoy Yourself** <br /> _Commands:_ `snake`, `together`, `flip coin`, `flip text`, ...
-
-### 📨 **Invite Tracking:**
-
-- **Track who has been inviting people to your server!**
-- **Invite Ranks!** Inviter can get awesome rewards and be recognised
-- **Configure these settings and customize them to your liking!** <br /> _Commands:_ `resetinvites`, `addinvites`, `invitesimport`, `inviterank`...
-
-### 📷 **Image Manipulation:**
-
-- **Customize other peoples avatars** <br /> _Commands:_ `blur`, `greyscale`, `invert`, `pixelate`, `blur`, `sepia`, `sharpen`, `ad`, `affect`, `beautiful`, `color`...
-- **Make some images by yourself or make some art** <br /> _Commands:_ `bobross`, `confusedstonk`, `delete`, `facepalm`, ` hitler`, `jail`, `jokeoverhead`, `karaba`, `mms`, `notstonk`, `poutine`, `rainbow`, `rip`, ` shit`, `stonk`, `tatoo`, `thomas`, `trash`, `wanted`, `wasted`, ...
-
-<br>
-
-<h1 align="center"> 🤝 Contributing 🤝 </h1>
-
-- Special thanks to [@Androzz](https://github.com/Androz2091/AtlantaBot) for the [dashboard](https://github.com/Androz2091/AtlantaBot) and his other cool discord bot projects
-- Feel free to [Fork](https://github.com/saiteja-madha/discord-js-bot/fork) this repository, create a feature branch and submit a pull request
+Forked from [saiteja-madha/discord-js-bot](https://github.com/saiteja-madha/discord-js-bot) (MIT).
+Dashboard originally inspired by [Androz2091/AtlantaBot](https://github.com/Androz2091/AtlantaBot).
 
 ## 📝 License
 
-This project is licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE).
