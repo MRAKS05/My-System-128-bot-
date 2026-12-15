@@ -7,7 +7,9 @@ const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
 
 const antispamCache = new Map();
+const duplicateCache = new Map();
 const MESSAGE_SPAM_THRESHOLD = 3000;
+const DUPLICATE_WINDOW = 60 * 1000;
 
 // Cleanup the cache
 setInterval(
@@ -17,9 +19,28 @@ setInterval(
         antispamCache.delete(key);
       }
     });
+    duplicateCache.forEach((value, key) => {
+      if (Date.now() - value.timestamp > DUPLICATE_WINDOW) {
+        duplicateCache.delete(key);
+      }
+    });
   },
   10 * 60 * 1000
 );
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Extract the hostname from a URL
+ * @param {string} url
+ */
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
 
 /**
  * Check if the message needs to be moderated and has required permissions
@@ -47,7 +68,14 @@ const shouldModerate = (message) => {
 async function performAutomod(message, settings) {
   const { automod } = settings;
 
-  if (automod.wh_channels.includes(message.channelId)) return;
+  if ((automod.wh_channels || []).includes(message.channelId)) return;
+  if ((automod.ignored_channels || []).includes(message.channelId)) return;
+  if (message.channel.parentId && (automod.ignored_channels || []).includes(message.channel.parentId)) return;
+  if (
+    (automod.ignored_roles || []).some((roleId) => message.member?.roles?.cache?.has(roleId))
+  ) {
+    return;
+  }
   if (!automod.debug && !shouldModerate(message)) return;
 
   const { channel, member, guild, content, author, mentions } = message;
@@ -101,6 +129,55 @@ async function performAutomod(message, settings) {
     }
   }
 
+  // Bad words
+  if (automod.badwords?.length && content) {
+    const text = content.toLowerCase();
+    const hit = automod.badwords
+      .map((word) => (word || "").trim().toLowerCase())
+      .filter(Boolean)
+      .find((word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}([^\\p{L}\\p{N}]|$)`, "iu").test(text));
+
+    if (hit) {
+      fields.push({ name: "Bad Word", value: `\`${hit}\``, inline: true });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+  }
+
+  // Excessive caps
+  if (automod.caps && content.length >= 20) {
+    const letters = content.match(/[A-Za-z]/g) || [];
+    const uppercase = content.match(/[A-Z]/g) || [];
+    if (letters.length && uppercase.length / letters.length >= 0.7) {
+      fields.push({ name: "Excessive Caps", value: `${Math.round((uppercase.length / letters.length) * 100)}%`, inline: true });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+  }
+
+  // Zalgo text
+  if (automod.zalgo && content.length > 10) {
+    const marks = (content.match(/\p{M}/gu) || []).length;
+    if (marks / content.length > 0.3) {
+      fields.push({ name: "Zalgo Text", value: "✓", inline: true });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+  }
+
+  // Duplicate messages
+  if (automod.duplicates && content) {
+    const key = author.id + "|" + guild.id;
+    const normalized = content.toLowerCase().trim();
+    const previous = duplicateCache.get(key);
+    if (previous && previous.content === normalized && Date.now() - previous.timestamp <= DUPLICATE_WINDOW) {
+      fields.push({ name: "Duplicate Message", value: "✓", inline: true });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+    duplicateCache.set(key, { content: normalized, timestamp: Date.now() });
+  }
+
   // Anti Attachments
   if (automod.anti_attachments) {
     if (message.attachments.size > 0) {
@@ -112,7 +189,17 @@ async function performAutomod(message, settings) {
 
   // Anti links
   if (automod.anti_links) {
-    if (containsLink(content)) {
+    const links = content.match(/https?:\/\/[^\s]+/gi) || [];
+    const allowedLinks = (automod.allowed_links || [])
+      .map((entry) => entry.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0])
+      .filter(Boolean);
+
+    const blocked = links.filter((link) => {
+      const host = hostOf(link);
+      return !host || !allowedLinks.some((allowed) => host === allowed || host.endsWith("." + allowed));
+    });
+
+    if (blocked.length || (links.length === 0 && containsLink(content))) {
       fields.push({ name: "Links Found", value: "✓", inline: true });
       shouldDelete = true;
       strikesTotal += 1;
