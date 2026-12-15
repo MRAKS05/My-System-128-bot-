@@ -1,6 +1,7 @@
 const { getMember } = require("@schemas/Member");
 
 const MAX_REASON_LENGTH = 200;
+const MAX_PINGS = 25;
 
 /**
  * Set a member's AFK status
@@ -51,10 +52,53 @@ function afkTimestamp(since) {
   return `<t:${Math.floor(time / 1000)}:R>`;
 }
 
+/**
+ * Record a ping while a member is AFK
+ * @param {string} guildId
+ * @param {string} memberId
+ * @param {Object} ping
+ * @param {string} ping.author_id
+ * @param {string} ping.channel_id
+ * @param {string} ping.message_id
+ */
+async function addPing(guildId, memberId, ping) {
+  const member = await getMember(guildId, memberId);
+  if (!Array.isArray(member.afk_pings)) member.afk_pings = [];
+
+  member.afk_pings.push({
+    author_id: ping.author_id,
+    channel_id: ping.channel_id,
+    message_id: ping.message_id,
+    created_at: new Date(),
+  });
+
+  if (member.afk_pings.length > MAX_PINGS) {
+    member.afk_pings = member.afk_pings.slice(-MAX_PINGS);
+  }
+
+  await member.save();
+}
+
+/**
+ * Return and clear a member's stored AFK pings
+ * @param {string} guildId
+ * @param {string} memberId
+ */
+async function drainPings(guildId, memberId) {
+  const member = await getMember(guildId, memberId);
+  const pings = member.afk_pings || [];
+  member.afk_pings = [];
+  await member.save();
+  return pings;
+}
+
 module.exports = {
   setAfk,
   clearAfk,
   getAfk,
   afkTimestamp,
+  addPing,
+  drainPings,
   MAX_REASON_LENGTH,
+  MAX_PINGS,
 };

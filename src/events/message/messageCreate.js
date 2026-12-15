@@ -2,8 +2,11 @@ const { commandHandler, automodHandler, statsHandler } = require("@src/handlers"
 const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 const { logMessageCreate } = require("@helpers/LogUtils");
-const { getAfk, clearAfk, afkTimestamp } = require("@helpers/Afk");
+const { getAfk, clearAfk, afkTimestamp, addPing, drainPings } = require("@helpers/Afk");
 const { parseCommand, isBotMentionOnly } = require("@helpers/Utils");
+
+const afkNoticeCooldown = new Map();
+const AFK_NOTICE_MS = 60 * 1000;
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -51,14 +54,26 @@ async function handleAfk(message) {
   const authorAfk = await getAfk(message.guild.id, message.author.id);
   if (authorAfk) {
     await clearAfk(message.guild.id, message.author.id);
-    await message.channel.safeSend(
-      [
-        "`SYSTEM 128 // AFK CLEARED`",
-        `> OPERATOR: **${message.author.username}**`,
-        "> STATUS: **ONLINE**",
-        `> AWAY SINCE: ${afkTimestamp(authorAfk.since)}`,
-      ].join("\n")
-    );
+    const pings = await drainPings(message.guild.id, message.author.id);
+
+    const lines = [
+      "`SYSTEM 128 // AFK CLEARED`",
+      `> OPERATOR: **${message.author.username}**`,
+      "> STATUS: **ONLINE**",
+      `> AWAY SINCE: ${afkTimestamp(authorAfk.since)}`,
+    ];
+
+    if (pings.length) {
+      lines.push(`> PINGS WHILE AWAY: **${pings.length}**`);
+      for (const ping of pings.slice(-10)) {
+        const url = `https://discord.com/channels/${message.guild.id}/${ping.channel_id}/${ping.message_id}`;
+        lines.push(`> • <t:${Math.floor(new Date(ping.created_at).getTime() / 1000)}:R> — [jump](${url})`);
+      }
+    } else {
+      lines.push("> PINGS WHILE AWAY: **0**");
+    }
+
+    await message.channel.safeSend(lines.join("\n"));
   }
 
   if (!message.mentions.members) return;
@@ -68,6 +83,17 @@ async function handleAfk(message) {
     if (member.id === message.author.id) continue;
     const afk = await getAfk(message.guild.id, member.id);
     if (!afk) continue;
+
+    await addPing(message.guild.id, member.id, {
+      author_id: message.author.id,
+      channel_id: message.channelId,
+      message_id: message.id,
+    });
+
+    const key = `${message.guild.id}|${member.id}|${message.channelId}`;
+    if (Date.now() - (afkNoticeCooldown.get(key) || 0) < AFK_NOTICE_MS) continue;
+    afkNoticeCooldown.set(key, Date.now());
+
     notices.push(`> **${member.user.username}** // AFK: ${afk.reason} — ${afkTimestamp(afk.since)}`);
   }
 
