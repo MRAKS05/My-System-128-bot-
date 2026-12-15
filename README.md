@@ -29,12 +29,12 @@ After changing commands, restart the bot so slash commands re-register to the gu
 
 ## ✨ Features
 
-- **Moderation:** ban, unban, timeout, warn, purge, voice moderation, setnick, etc.
-- **Auto Moderation:** anti-spam, anti-massmention, anti-ghostping, auto-delete, strikes.
+- **Moderation:** ban, unban, timeout, tempban, warn/unwarn, lockdown, role add/remove, purge, voice moderation, setnick, etc.
+- **Auto Moderation:** anti-spam, anti-massmention, anti-ghostping, bad words, allowed links, ignored roles/channels, minimum account age, anti-raid, auto-delete, strikes.
 - **Admin Configuration:** autorole, counters, reaction roles, modlog, message logging.
-- **Utility:** help, translate, bigemoji, github and more.
-- **Social:** reputation system (`rep`, `rep give`, `rep view`) and anime reactions (`hug`, `kiss`, `cuddle`, `pat`, ...).
-- **Fun:** memes, facts, animal images, coin/text flip, games.
+- **Utility:** help, translate, bigemoji, github, FAQ tags and AFK tracking with ping summaries.
+- **Social:** reputation system (`rep`, `rep give`, `rep view`) and anime reactions (`hug`, `kiss`, `cuddle`, `pat`, `punch`, `bite`, `highfive`, `yeet`, `baka`, ...).
+- **Fun:** quote images with live reaction toggles, memes, facts, animal images, coin/text flip, games.
 - **Invite Tracking:** track invites and reward inviters with roles.
 - **Stats & Levels:** XP, levels and leaderboards.
 - **Suggestions:** suggest, approve/deny and manage suggestion channels.
@@ -42,7 +42,7 @@ After changing commands, restart the bot so slash commands re-register to the gu
 - **Giveaways:** role-restricted, customizable giveaways.
 - **Economy:** bank, daily, beg, gamble and transfers.
 - **Music (optional):** Lavalink-based playback with filters (needs a Lavalink node).
-- **Image Manipulation (optional):** avatar effects and image generation (needs an API key).
+- **Image Manipulation (optional):** local avatar images (`mpreg`, `jail`, `wanted`, `rip`) rendered with canvas — no API key needed.
 - **Dashboard (optional):** web panel for per-guild settings (needs Mongo, secrets and express).
 
 > Music, image, dashboard and other plugins are off by default. Enable only the ones you want in `config.js`.
