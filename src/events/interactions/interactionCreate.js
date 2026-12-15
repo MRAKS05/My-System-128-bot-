@@ -1,5 +1,12 @@
 const { getSettings } = require("@schemas/Guild");
-const { commandHandler, contextHandler, statsHandler, suggestionHandler, ticketHandler } = require("@src/handlers");
+const {
+  commandHandler,
+  contextHandler,
+  quoteHandler,
+  statsHandler,
+  suggestionHandler,
+  ticketHandler,
+} = require("@src/handlers");
 const { InteractionType } = require("discord.js");
 const { GUILD_ONLY } = require("@root/config");
 
@@ -50,6 +57,11 @@ module.exports = async (client, interaction) => {
       case "SUGGEST_DELETE":
         return suggestionHandler.handleDeleteBtn(interaction);
     }
+  }
+
+  // Select Menus
+  else if (interaction.isStringSelectMenu()) {
+    if (interaction.customId === quoteHandler.MENU_ID) return quoteHandler.handleSelect(interaction);
   }
 
   // Modals

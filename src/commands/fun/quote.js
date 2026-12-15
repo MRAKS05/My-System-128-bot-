@@ -14,7 +14,7 @@ module.exports = {
   command: {
     enabled: true,
     aliases: ["quotemsg", "quoter"],
-    usage: "[message ID/link] [theme:dark|light] [marks:on|off] [font:serif|sans] [preset:classic|paper|terminal]",
+    usage: "[message ID/link] [marks:on|off] [bold:on|off] [italic:on|off] [font:serif|sans] [avatar:faded|color|grayscale] [ratio:wide|square] [preset:classic|paper|terminal]",
   },
   slashCommand: {
     enabled: true,
@@ -34,7 +34,7 @@ module.exports = {
       },
       {
         name: "settings",
-        description: "free-form overrides, e.g. theme:light bold:on marks:off",
+        description: "free-form overrides, e.g. marks:off bold:on font:sans",
         type: ApplicationCommandOptionType.String,
         required: false,
       },

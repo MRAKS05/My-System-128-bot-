@@ -1,28 +1,25 @@
 const DEFAULTS = Object.freeze({
-  theme: "dark",
-  marks: false,
+  marks: true,
   bold: false,
   italic: true,
   font: "serif",
   avatar: "faded",
-  author: true,
   ratio: "wide",
 });
 
 const PRESETS = {
   classic: { ...DEFAULTS },
-  paper: { ...DEFAULTS, theme: "light", marks: true, italic: false },
-  terminal: { ...DEFAULTS, theme: "dark", font: "sans", bold: true, marks: true },
+  paper: { ...DEFAULTS, marks: true, italic: false },
+  terminal: { ...DEFAULTS, font: "sans", bold: true, marks: true },
 };
 
 const VALUES = {
-  theme: ["dark", "light"],
   font: ["serif", "sans"],
   avatar: ["faded", "color", "grayscale"],
   ratio: ["wide", "square"],
 };
 
-const BOOLEANS = ["marks", "bold", "italic", "author"];
+const BOOLEANS = ["marks", "bold", "italic"];
 
 /**
  * Clamp a preference object to known values
@@ -42,7 +39,7 @@ function sanitize(input = {}) {
 }
 
 /**
- * Parse "theme:light bold:on preset:paper" into preference overrides
+ * Parse "marks:off bold:on preset:paper" into preference overrides
  * @param {string} input
  */
 function parseOptions(input) {

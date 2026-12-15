@@ -4,7 +4,7 @@ const { buildSource, renderSource } = require("./renderer");
 const { quoteHandler } = require("@src/handlers");
 
 /**
- * Render and send a quote, registering the live reaction session
+ * Render and send a quote, registering the live settings session
  * @param {import('@src/structures').BotClient} client
  * @param {import('discord.js').Message} target
  * @param {import('discord.js').User} author
@@ -17,8 +17,8 @@ async function sendQuote(client, target, author, prefs, send) {
     const buffer = await renderSource(source, prefs);
     const attachment = new AttachmentBuilder(buffer, { name: "quote.png" });
 
-    const sent = await send({ files: [attachment] });
-    if (sent) await quoteHandler.register(client, sent, { prefs, ownerId: author.id, source });
+    const sent = await send({ files: [attachment], components: quoteHandler.buildComponents() });
+    if (sent) await quoteHandler.register(client, sent, { prefs, owner: author, source });
     return sent;
   } catch (ex) {
     client.logger?.error("quoteRender", ex);

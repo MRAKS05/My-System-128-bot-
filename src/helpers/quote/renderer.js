@@ -121,7 +121,7 @@ async function buildAvatar(buffer, size, mode, direction) {
     ctx.putImageData(data, 0, 0);
   }
 
-  if (mode === "faded") {
+  if (mode === "faded" || mode === "color") {
     const data = ctx.getImageData(0, 0, size, size);
     const start = Math.floor(size * 0.35);
     for (let y = 0; y < size; y++) {
@@ -265,7 +265,7 @@ async function renderQuote(source, prefs, emojis = new Map()) {
   const wide = prefs.ratio !== "square";
   const W = wide ? 1200 : 1080;
   const H = wide ? 630 : 1080;
-  const theme = THEMES[prefs.theme] || THEMES.dark;
+  const theme = THEMES.dark;
 
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
@@ -310,7 +310,7 @@ async function renderQuote(source, prefs, emojis = new Map()) {
   const area = wide
     ? { left: 600, right: 1150, top: 70, bottom: 560 }
     : { left: 100, right: 980, top: 380, bottom: 1010 };
-  const authorHeight = prefs.author ? 100 : 0;
+  const authorHeight = 100;
   const maxTextHeight = area.bottom - area.top - authorHeight;
   const maxWidth = area.right - area.left;
 
@@ -335,7 +335,7 @@ async function renderQuote(source, prefs, emojis = new Map()) {
     lines = wrapChunks(ctx, toChunks(segments), size, maxWidth).slice(0, MAX_LINES);
   }
 
-  const blockHeight = lineHeight * lines.length + (prefs.author ? 100 : 0);
+  const blockHeight = lineHeight * lines.length + authorHeight;
   let y = area.top + Math.max(0, (area.bottom - area.top - blockHeight) / 2);
   const center = (area.left + area.right) / 2;
   const space = ctx.measureText(" ").width;
@@ -380,9 +380,9 @@ async function renderQuote(source, prefs, emojis = new Map()) {
     y += lineHeight;
   }
 
-  if (prefs.author) {
-    const nameFace = pickFace({ ...prefs, italic: true });
-    const userFace = pickFace({ font: prefs.font, bold: false, italic: false });
+  {
+    const nameFace = pickFace({ font: "serif", bold: false, italic: true });
+    const userFace = pickFace({ font: "sans", bold: false, italic: false });
 
     y += 30;
     ctx.font = `30px ${nameFace}`;

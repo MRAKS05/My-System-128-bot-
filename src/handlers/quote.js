@@ -1,97 +1,120 @@
-const { AttachmentBuilder } = require("discord.js");
+const { ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder } = require("discord.js");
 const FixedSizeMap = require("fixedsize-map");
 const { renderSource } = require("@helpers/quote/renderer");
 const { DEFAULTS } = require("@helpers/quote/options");
 const { getUser } = require("@schemas/User");
 const { error } = require("@helpers/Logger");
 
-const SESSION_TTL = 5 * 60 * 1000;
-const RENDER_DEBOUNCE = 700;
+const MENU_ID = "QUOTE_SETTINGS";
+const SESSION_TTL = 10 * 60 * 1000; // auto-save after 10 minutes of inactivity
+const RENDER_DEBOUNCE = 600;
 
-const REACTIONS = ["🌗", "💬", "🅱️", "🖋️", "🖼️", "📐", "👤", "💾", "♻️"];
-
-const TOGGLES = {
-  "🌗": (prefs) => {
-    prefs.theme = prefs.theme === "dark" ? "light" : "dark";
-  },
-  "💬": (prefs) => {
-    prefs.marks = !prefs.marks;
-  },
-  "🅱": (prefs) => {
-    prefs.bold = !prefs.bold;
-  },
-  "🖋": (prefs) => {
-    prefs.italic = !prefs.italic;
-  },
-  "🖼": (prefs) => {
-    const cycle = ["faded", "color", "grayscale"];
-    prefs.avatar = cycle[(cycle.indexOf(prefs.avatar) + 1) % cycle.length];
-  },
-  "📐": (prefs) => {
-    prefs.ratio = prefs.ratio === "wide" ? "square" : "wide";
-  },
-  "👤": (prefs) => {
-    prefs.author = !prefs.author;
-  },
-};
+const MENU_OPTIONS = [
+  { label: "Toggle quote marks", emoji: "💬", value: "marks" },
+  { label: "Toggle bold", emoji: "🅱️", value: "bold" },
+  { label: "Toggle italic", emoji: "🖋️", value: "italic" },
+  { label: "Cycle avatar style", emoji: "🖼️", value: "avatar" },
+  { label: "Cycle image ratio", emoji: "📐", value: "ratio" },
+  { label: "Save as my defaults", emoji: "💾", value: "save" },
+  { label: "Reset to defaults", emoji: "♻️", value: "reset" },
+];
 
 const sessions = new FixedSizeMap(500);
 const expiryTimers = new Map();
 const renderTimers = new Map();
 
+/**
+ * Build the quote settings select menu
+ */
+function buildComponents() {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(MENU_ID)
+    .setPlaceholder("Adjust quote settings...")
+    .addOptions(MENU_OPTIONS);
+
+  return [new ActionRowBuilder().addComponents(menu)];
+}
+
+/**
+ * Apply a toggle option to the preference object
+ * @param {object} prefs
+ * @param {string} option
+ */
+function applyToggle(prefs, option) {
+  if (option === "marks") prefs.marks = !prefs.marks;
+  else if (option === "bold") prefs.bold = !prefs.bold;
+  else if (option === "italic") prefs.italic = !prefs.italic;
+  else if (option === "avatar") {
+    const cycle = ["faded", "color", "grayscale"];
+    prefs.avatar = cycle[(cycle.indexOf(prefs.avatar) + 1) % cycle.length];
+  } else if (option === "ratio") {
+    prefs.ratio = prefs.ratio === "wide" ? "square" : "wide";
+  }
+}
+
 module.exports = {
+  MENU_ID,
+  buildComponents,
+
   /**
-   * Register a freshly sent quote for live reaction toggles
+   * Register a freshly sent quote for live setting changes
    * @param {import('@src/structures').BotClient} client
    * @param {import('discord.js').Message} message
-   * @param {{prefs: object, ownerId: string, source: object}} session
+   * @param {{prefs: object, owner: import('discord.js').User, source: object}} session
    */
   async register(client, message, session) {
-    if (!client || !message || !session) return;
+    if (!client || !message || !session?.owner) return;
 
     sessions.add(message.id, {
       prefs: { ...DEFAULTS, ...session.prefs },
-      ownerId: session.ownerId,
+      ownerId: session.owner.id,
+      owner: {
+        id: session.owner.id,
+        username: session.owner.username,
+        discriminator: session.owner.discriminator,
+      },
       source: session.source,
       message,
       client,
-      expiresAt: Date.now() + SESSION_TTL,
     });
     resetExpiry(message.id);
-
-    for (const emoji of REACTIONS) {
-      await message.react(emoji).catch(() => {});
-    }
   },
 
   /**
-   * @param {import('discord.js').MessageReaction} reaction
-   * @param {import('discord.js').User} user
+   * Handle a quote settings select menu interaction
+   * @param {import('discord.js').StringSelectMenuInteraction} interaction
    */
-  async handleReactionAdd(reaction, user) {
-    const session = sessions.get(reaction.message.id);
-    if (!session) return;
-    if (user.id !== session.ownerId) return;
-
-    const name = (reaction.emoji.name || "").replace(/\uFE0F/g, "");
-    const toggle = TOGGLES[name];
-
-    if (!toggle && name !== "💾" && name !== "♻") return;
-
-    await reaction.users.remove(user.id).catch(() => {});
-
-    if (toggle) {
-      toggle(session.prefs);
-      scheduleRender(reaction.message.id);
-    } else if (name === "💾") {
-      await persist(session, user).catch((ex) => error("quoteSave", ex));
-    } else {
-      session.prefs = { ...DEFAULTS };
-      await persist(session, user).catch((ex) => error("quoteReset", ex));
-      scheduleRender(reaction.message.id);
+  async handleSelect(interaction) {
+    const session = sessions.get(interaction.message.id);
+    if (!session || interaction.user.id !== session.ownerId) {
+      return interaction
+        .reply({
+          content: "`SYSTEM 128 // QUOTE` — this quote session is closed or owned by someone else.",
+          ephemeral: true,
+        })
+        .catch(() => {});
     }
 
-    resetExpiry(reaction.message.id);
+    const option = interaction.values?.[0];
+    await interaction.deferUpdate().catch(() => {});
+
+    if (option === "save") {
+      return finalize(session, interaction.message.id, true);
+    }
+
+    if (option === "reset") {
+      session.prefs = { ...DEFAULTS };
+      await persist(session).catch((ex) => error("quoteReset", ex));
+      scheduleRender(interaction.message.id);
+      resetExpiry(interaction.message.id);
+      return;
+    }
+
+    if (!["marks", "bold", "italic", "avatar", "ratio"].includes(option)) return;
+
+    applyToggle(session.prefs, option);
+    scheduleRender(interaction.message.id);
+    resetExpiry(interaction.message.id);
   },
 };
 
@@ -102,17 +125,14 @@ function resetExpiry(messageId) {
   const session = sessions.get(messageId);
   if (!session) return;
 
-  session.expiresAt = Date.now() + SESSION_TTL;
-
   const existing = expiryTimers.get(messageId);
   if (existing) clearTimeout(existing);
 
   const timer = setTimeout(() => {
-    sessions.remove(messageId);
     expiryTimers.delete(messageId);
-    const pending = renderTimers.get(messageId);
-    if (pending) clearTimeout(pending);
-    renderTimers.delete(messageId);
+    const current = sessions.get(messageId);
+    if (!current) return;
+    finalize(current, messageId, true).catch((ex) => error("quoteAutosave", ex));
   }, SESSION_TTL);
 
   if (typeof timer.unref === "function") timer.unref();
@@ -120,7 +140,7 @@ function resetExpiry(messageId) {
 }
 
 /**
- * Coalesce rapid toggles into a single re-render
+ * Coalesce rapid changes into a single image edit
  * @param {string} messageId
  */
 function scheduleRender(messageId) {
@@ -129,7 +149,9 @@ function scheduleRender(messageId) {
 
   const timer = setTimeout(() => {
     renderTimers.delete(messageId);
-    render(messageId).catch((ex) => error("quoteRender", ex));
+    const session = sessions.get(messageId);
+    if (!session) return;
+    renderSession(session, messageId, false).catch((ex) => error("quoteRender", ex));
   }, RENDER_DEBOUNCE);
 
   if (typeof timer.unref === "function") timer.unref();
@@ -137,29 +159,60 @@ function scheduleRender(messageId) {
 }
 
 /**
+ * Render the quote and edit the message
+ * @param {object} session
  * @param {string} messageId
+ * @param {boolean} closeMenu
  */
-async function render(messageId) {
-  const session = sessions.get(messageId);
-  if (!session) return;
-
+async function renderSession(session, messageId, closeMenu) {
   const buffer = await renderSource(session.source, session.prefs);
   const attachment = new AttachmentBuilder(buffer, { name: "quote.png" });
 
   try {
-    await session.message.edit({ files: [attachment], attachments: [] });
+    await session.message.edit({
+      files: [attachment],
+      attachments: [],
+      components: closeMenu ? [] : buildComponents(),
+    });
   } catch {
-    sessions.remove(messageId);
+    if (!closeMenu) sessions.remove(messageId);
+  }
+}
+
+/**
+ * Save settings, remove the menu and end the session
+ * @param {object} session
+ * @param {string} messageId
+ * @param {boolean} closeMenu
+ */
+async function finalize(session, messageId, closeMenu) {
+  const pending = renderTimers.get(messageId);
+  if (pending) {
+    clearTimeout(pending);
+    renderTimers.delete(messageId);
+  }
+  const expiry = expiryTimers.get(messageId);
+  if (expiry) {
+    clearTimeout(expiry);
+    expiryTimers.delete(messageId);
+  }
+
+  sessions.remove(messageId);
+  await persist(session).catch((ex) => error("quoteSave", ex));
+
+  if (pending) {
+    await renderSession(session, messageId, closeMenu).catch((ex) => error("quoteRender", ex));
+  } else if (closeMenu) {
+    await session.message.edit({ components: [] }).catch(() => {});
   }
 }
 
 /**
  * Save the current preferences as the user's defaults
  * @param {object} session
- * @param {import('discord.js').User} user
  */
-async function persist(session, user) {
-  const userDb = await getUser(user);
+async function persist(session) {
+  const userDb = await getUser(session.owner);
   for (const [key, value] of Object.entries(session.prefs)) {
     userDb.set(`quote.${key}`, value);
   }
