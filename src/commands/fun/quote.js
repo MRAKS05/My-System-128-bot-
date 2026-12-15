@@ -1,9 +1,7 @@
-const { EmbedBuilder, ApplicationCommandOptionType, AttachmentBuilder } = require("discord.js");
-const { EMBED_COLORS } = require("@root/config.js");
-const fetch = require("node-fetch");
-
-const QUOTE_API_URL = "https://quote.yuri.ly/generate";
-const QUOTE_TIMEOUT = 15000;
+const { ApplicationCommandOptionType } = require("discord.js");
+const { PRESETS } = require("@helpers/quote/options");
+const { resolvePrefs } = require("@helpers/quote/prefs");
+const { sendQuote } = require("@helpers/quote/publish");
 
 /**
  * @type {import("@structures/Command")}
@@ -12,11 +10,11 @@ module.exports = {
   name: "quote",
   description: "quote a message as an image",
   category: "FUN",
-  botPermissions: ["EmbedLinks", "AttachFiles"],
+  botPermissions: ["EmbedLinks", "AttachFiles", "AddReactions"],
   command: {
     enabled: true,
     aliases: ["quotemsg", "quoter"],
-    usage: "[message ID or link]",
+    usage: "[message ID/link] [theme:dark|light] [marks:on|off] [font:serif|sans] [preset:classic|paper|terminal]",
   },
   slashCommand: {
     enabled: true,
@@ -27,27 +25,51 @@ module.exports = {
         type: ApplicationCommandOptionType.String,
         required: true,
       },
+      {
+        name: "preset",
+        description: "styling preset",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: Object.keys(PRESETS).map((name) => ({ name, value: name })),
+      },
+      {
+        name: "settings",
+        description: "free-form overrides, e.g. theme:light bold:on marks:off",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+      },
     ],
   },
 
   async messageRun(message, args) {
-    const target = await resolveTarget(message, args[0]);
+    const tokens = [...args];
+    let targetArg = null;
+    if (tokens[0] && !tokens[0].includes(":")) targetArg = tokens.shift();
+
+    const target = await resolveTarget(message, targetArg);
     if (!target) {
       return message.safeReply("`SYSTEM 128 // QUOTE FAULT`\n> Reply to a message or provide a valid message ID/link.");
     }
 
-    const quote = await buildQuote(target, message.author);
-    await message.safeReply(quote);
+    const prefs = await resolvePrefs(message.author, null, tokens.join(" "));
+    await sendQuote(message.client, target, message.author, prefs, (payload) => message.safeReply(payload));
   },
 
   async interactionRun(interaction) {
-    const target = await resolveMessage(interaction.guild, interaction.channel, interaction.options.getString("message"));
+    const target = await resolveMessage(
+      interaction.guild,
+      interaction.channel,
+      interaction.options.getString("message")
+    );
     if (!target) {
       return interaction.followUp("`SYSTEM 128 // QUOTE FAULT`\n> Provide a valid message ID or link.");
     }
 
-    const quote = await buildQuote(target, interaction.user);
-    await interaction.followUp(quote);
+    const preset = interaction.options.getString("preset");
+    const settings = interaction.options.getString("settings");
+    const prefs = await resolvePrefs(interaction.user, preset, settings);
+
+    await sendQuote(interaction.client, target, interaction.user, prefs, (payload) => interaction.followUp(payload));
   },
 };
 
@@ -82,89 +104,4 @@ async function resolveMessage(guild, channel, input) {
   if (!resolved || !resolved.isTextBased()) return null;
 
   return resolved.messages.fetch(messageId).catch(() => null);
-}
-
-/**
- * Generate a quote image, falling back to an embed if the API is unavailable
- * @param {import('discord.js').Message} target
- * @param {import('discord.js').User} author
- */
-async function buildQuote(target, author) {
-  const attachment = await generateQuoteImage(target);
-  if (attachment) return { files: [attachment] };
-  return buildQuoteEmbed(target, author);
-}
-
-/**
- * @param {import('discord.js').Message} target
- */
-async function generateQuoteImage(target) {
-  const content = target.content || target.embeds?.[0]?.description || "*No text content*";
-  const payload = {
-    type: "quote",
-    format: "png",
-    backgroundColor: "#1b1429",
-    width: 512,
-    height: 768,
-    scale: 2,
-    messages: [
-      {
-        from: {
-          id: 1,
-          name: target.member?.displayName || target.author.globalName || target.author.username,
-          photo: { url: target.author.displayAvatarURL({ extension: "png", size: 256 }) },
-        },
-        text: content.replace(/<a?:(\w+):\d+>/g, ":$1:").slice(0, 4000),
-        entities: [],
-        avatar: true,
-      },
-    ],
-  };
-
-  try {
-    const response = await fetch(QUOTE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      timeout: QUOTE_TIMEOUT,
-    });
-    if (!response.ok) return null;
-
-    const data = await response.json();
-    const base64 = data?.result?.image || data?.image;
-    if (!base64 || typeof base64 !== "string") return null;
-
-    const buffer = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ""), "base64");
-    if (buffer.length < 100) return null;
-    return new AttachmentBuilder(buffer, { name: "quote.png" });
-  } catch (ex) {
-    return null;
-  }
-}
-
-/**
- * @param {import('discord.js').Message} target
- * @param {import('discord.js').User} author
- */
-function buildQuoteEmbed(target, author) {
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setAuthor({ name: target.author.tag, iconURL: target.author.displayAvatarURL() })
-    .setDescription(target.content || "*No text content*")
-    .setFooter({ text: `SYSTEM 128 // quoted by ${author.tag}` })
-    .setTimestamp(target.createdAt);
-
-  const image = target.attachments.find((att) => att.contentType?.startsWith("image/"));
-  if (image) embed.setImage(image.url);
-
-  const extra = target.attachments.filter((att) => att !== image);
-  if (extra.size) {
-    embed.addFields({
-      name: "Attachments",
-      value: extra.map((att) => `[${att.name}](${att.url})`).join("\n"),
-    });
-  }
-
-  embed.addFields({ name: "Source", value: `[Jump to message](${target.url})` });
-  return { embeds: [embed] };
 }

@@ -21,6 +21,16 @@ const Schema = new mongoose.Schema(
       streak: { type: Number, default: 0 },
       timestamp: Date,
     },
+    quote: {
+      theme: { type: String, default: "dark" },
+      marks: { type: Boolean, default: false },
+      bold: { type: Boolean, default: false },
+      italic: { type: Boolean, default: true },
+      font: { type: String, default: "serif" },
+      avatar: { type: String, default: "faded" },
+      author: { type: Boolean, default: true },
+      ratio: { type: String, default: "wide" },
+    },
   },
   {
     timestamps: {

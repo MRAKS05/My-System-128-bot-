@@ -26,6 +26,7 @@
   "dependencies": {
     "@lavaclient/queue": "^2.1.1",
     "@lavaclient/spotify": "^3.1.0",
+    "@napi-rs/canvas": "^0.1.65",
     "@vitalets/google-translate-api": "^9.2.1",
     "ascii-table": "0.0.9",
     "btoa": "^1.2.1",

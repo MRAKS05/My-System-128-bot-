@@ -5,6 +5,7 @@ module.exports = {
   counterHandler: require("./counter"),
   inviteHandler: require("./invite"),
   presenceHandler: require("./presence"),
+  quoteHandler: require("./quote"),
   reactionRoleHandler: require("./reactionRoles"),
   statsHandler: require("./stats"),
   suggestionHandler: require("./suggestion"),

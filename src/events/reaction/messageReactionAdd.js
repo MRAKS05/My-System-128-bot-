@@ -1,4 +1,4 @@
-const { reactionRoleHandler } = require("@src/handlers");
+const { reactionRoleHandler, quoteHandler } = require("@src/handlers");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -18,4 +18,7 @@ module.exports = async (client, reaction, user) => {
 
   // Reaction Roles
   reactionRoleHandler.handleReactionAdd(reaction, user);
+
+  // Quote toggles
+  quoteHandler.handleReactionAdd(reaction, user).catch((ex) => client.logger.error("quoteReaction", ex));
 };
