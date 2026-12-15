@@ -2,7 +2,7 @@ const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
 const { getJson } = require("@helpers/HttpUtils");
 const { MESSAGES, EMBED_COLORS } = require("@root/config");
 
-const BASE_URL = "https://some-random-api.com/lyrics";
+const BASE_URL = "https://lrclib.net/api/search";
 
 /**
  * @type {import("@structures/Command")}
@@ -46,21 +46,23 @@ module.exports = {
 };
 
 async function getLyric(user, choice) {
-  const lyric = await getJson(`${BASE_URL}?title=${choice}`);
-  if (!lyric.success) return MESSAGES.API_ERROR;
+  const response = await getJson(`${BASE_URL}?q=${encodeURIComponent(choice)}`);
+  if (!response.success) return MESSAGES.API_ERROR;
 
-  const thumbnail = lyric.data?.thumbnail.genius;
-  const author = lyric.data?.author;
-  const lyrics = lyric.data?.lyrics;
-  const title = lyric.data?.title;
+  const tracks = Array.isArray(response.data) ? response.data : [];
+  const track =
+    tracks.find((item) => item.plainLyrics && !item.instrumental) ||
+    tracks.find((item) => item.plainLyrics);
+  if (!track) return "No lyrics found for that query.";
 
-  const embed = new EmbedBuilder();
-  embed
+  const lyrics = track.plainLyrics.length > 4000 ? `${track.plainLyrics.slice(0, 3997)}...` : track.plainLyrics;
+
+  const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.BOT_EMBED)
-    .setTitle(`${author} - ${title}`)
-    .setThumbnail(thumbnail)
+    .setTitle(`${track.artistName} - ${track.trackName}`)
     .setDescription(lyrics)
-    .setFooter({ text: `Request By: ${user.username}` });
+    .setFooter({ text: `Requested By: ${user.username}` });
+  if (track.albumName) embed.setAuthor({ name: track.albumName });
 
   return { embeds: [embed] };
 }

@@ -1,14 +1,18 @@
-const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
+const { EmbedBuilder, ApplicationCommandOptionType, AttachmentBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config.js");
+const fetch = require("node-fetch");
+
+const QUOTE_API_URL = "https://quote.yuri.ly/generate";
+const QUOTE_TIMEOUT = 15000;
 
 /**
  * @type {import("@structures/Command")}
  */
 module.exports = {
   name: "quote",
-  description: "quote a message as an embed",
+  description: "quote a message as an image",
   category: "FUN",
-  botPermissions: ["EmbedLinks"],
+  botPermissions: ["EmbedLinks", "AttachFiles"],
   command: {
     enabled: true,
     aliases: ["quotemsg", "quoter"],
@@ -27,33 +31,39 @@ module.exports = {
   },
 
   async messageRun(message, args) {
-    let target;
-    if (message.reference?.messageId) {
-      target = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
-    } else if (args[0]) {
-      target = await resolveMessage(message.guild, message.channel, args[0]);
-    }
-
+    const target = await resolveTarget(message, args[0]);
     if (!target) {
       return message.safeReply("`SYSTEM 128 // QUOTE FAULT`\n> Reply to a message or provide a valid message ID/link.");
     }
 
-    const response = buildQuoteEmbed(target, message.author);
-    await message.safeReply(response);
+    const quote = await buildQuote(target, message.author);
+    await message.safeReply(quote);
   },
 
   async interactionRun(interaction) {
-    const input = interaction.options.getString("message");
-    const target = await resolveMessage(interaction.guild, interaction.channel, input);
-
+    const target = await resolveMessage(interaction.guild, interaction.channel, interaction.options.getString("message"));
     if (!target) {
       return interaction.followUp("`SYSTEM 128 // QUOTE FAULT`\n> Provide a valid message ID or link.");
     }
 
-    const response = buildQuoteEmbed(target, interaction.user);
-    await interaction.followUp(response);
+    const quote = await buildQuote(target, interaction.user);
+    await interaction.followUp(quote);
   },
 };
+
+/**
+ * Resolve the target message from a reply or the first argument
+ * @param {import('discord.js').Message} message
+ * @param {string} [input]
+ */
+async function resolveTarget(message, input) {
+  if (message.reference?.messageId) {
+    const replied = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
+    if (replied) return replied;
+  }
+  if (input) return resolveMessage(message.guild, message.channel, input);
+  return null;
+}
 
 /**
  * Resolve a message from an ID or a Discord message link
@@ -72,6 +82,64 @@ async function resolveMessage(guild, channel, input) {
   if (!resolved || !resolved.isTextBased()) return null;
 
   return resolved.messages.fetch(messageId).catch(() => null);
+}
+
+/**
+ * Generate a quote image, falling back to an embed if the API is unavailable
+ * @param {import('discord.js').Message} target
+ * @param {import('discord.js').User} author
+ */
+async function buildQuote(target, author) {
+  const attachment = await generateQuoteImage(target);
+  if (attachment) return { files: [attachment] };
+  return buildQuoteEmbed(target, author);
+}
+
+/**
+ * @param {import('discord.js').Message} target
+ */
+async function generateQuoteImage(target) {
+  const content = target.content || target.embeds?.[0]?.description || "*No text content*";
+  const payload = {
+    type: "quote",
+    format: "png",
+    backgroundColor: "#1b1429",
+    width: 512,
+    height: 768,
+    scale: 2,
+    messages: [
+      {
+        from: {
+          id: 1,
+          name: target.member?.displayName || target.author.globalName || target.author.username,
+          photo: { url: target.author.displayAvatarURL({ extension: "png", size: 256 }) },
+        },
+        text: content.replace(/<a?:(\w+):\d+>/g, ":$1:").slice(0, 4000),
+        entities: [],
+        avatar: true,
+      },
+    ],
+  };
+
+  try {
+    const response = await fetch(QUOTE_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      timeout: QUOTE_TIMEOUT,
+    });
+    if (!response.ok) return null;
+
+    const data = await response.json();
+    const base64 = data?.result?.image || data?.image;
+    if (!base64 || typeof base64 !== "string") return null;
+
+    const buffer = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ""), "base64");
+    if (buffer.length < 100) return null;
+    return new AttachmentBuilder(buffer, { name: "quote.png" });
+  } catch (ex) {
+    return null;
+  }
 }
 
 /**

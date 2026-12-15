@@ -4,6 +4,7 @@ const { getMember } = require("@schemas/Member");
 const { addModAction } = require("@helpers/ModUtils");
 const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
+const { sendLog } = require("@helpers/LogUtils");
 
 const antispamCache = new Map();
 const MESSAGE_SPAM_THRESHOLD = 3000;
@@ -50,7 +51,6 @@ async function performAutomod(message, settings) {
   if (!automod.debug && !shouldModerate(message)) return;
 
   const { channel, member, guild, content, author, mentions } = message;
-  const logChannel = settings.modlog_channel ? channel.guild.channels.cache.get(settings.modlog_channel) : null;
 
   let shouldDelete = false;
   let strikesTotal = 0;
@@ -172,7 +172,7 @@ async function performAutomod(message, settings) {
     addAutoModLogToDb(member, content, reason, strikesTotal).catch(() => {});
 
     // send automod log
-    if (logChannel) {
+    if (settings.modlog_channel) {
       const logEmbed = new EmbedBuilder()
         .setAuthor({ name: "Auto Moderation" })
         .setThumbnail(author.displayAvatarURL())
@@ -184,7 +184,7 @@ async function performAutomod(message, settings) {
           iconURL: author.avatarURL(),
         });
 
-      logChannel.safeSend({ embeds: [logEmbed] });
+      await sendLog(guild, settings.modlog_channel, { embeds: [logEmbed] });
     }
 
     // DM strike details

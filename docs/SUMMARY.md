@@ -8,7 +8,6 @@
   - [😂 Fun](commands/fun.md)
   - [🎉 Giveaways](commands/giveaways.md)
   - [🖼 Image](commands/image.md)
-  - [🪧 Information](commands/information.md)
   - [📨 Invites](commands/invites.md)
   - [🔨 Moderation](commands/moderation.md)
   - [🎵 Music](commands/music.md)

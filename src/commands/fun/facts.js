@@ -2,8 +2,9 @@ const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
 const { MESSAGES, EMBED_COLORS } = require("@root/config.js");
 const { getJson } = require("@helpers/HttpUtils");
 
-const animals = ["cat", "dog", "panda", "fox", "red_panda", "koala", "bird", "raccoon", "kangaroo"];
-const BASE_URL = "https://some-random-api.com/animal";
+const animals = ["cat", "dog", "panda", "fox", "red_panda", "koala", "bird", "kangaroo"];
+const animalRoutes = { red_panda: "redpanda" };
+const BASE_URL = "https://api.animality.xyz";
 
 /**
  * @type {import("@structures/Command")}
@@ -34,7 +35,7 @@ module.exports = {
   },
 
   async messageRun(message, args) {
-    const choice = args[0];
+    const choice = (args[0] || "").toLowerCase();
     if (!animals.includes(choice)) {
       return message.safeReply(`Invalid animal selected. Available animals:\n${animals.join(", ")}`);
     }
@@ -50,16 +51,21 @@ module.exports = {
 };
 
 async function getFact(user, choice) {
-  const response = await getJson(`${BASE_URL}/${choice}`);
-  if (!response.success) return MESSAGES.API_ERROR;
+  const route = animalRoutes[choice] || choice;
+  const [factResponse, imageResponse] = await Promise.all([
+    getJson(`${BASE_URL}/fact/${route}`),
+    getJson(`${BASE_URL}/img/${route}`),
+  ]);
 
-  const fact = response.data?.fact;
-  const imageUrl = response.data?.image;
+  const fact = factResponse.success ? factResponse.data?.fact : null;
+  if (!fact) return MESSAGES.API_ERROR;
+
+  const imageUrl = imageResponse.success ? imageResponse.data?.image : null;
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.TRANSPARENT)
-    .setThumbnail(imageUrl)
     .setDescription(fact)
     .setFooter({ text: `Requested by ${user.tag}` });
 
+  if (imageUrl) embed.setThumbnail(imageUrl);
   return { embeds: [embed] };
 }

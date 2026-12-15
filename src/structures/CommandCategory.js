@@ -41,11 +41,6 @@ module.exports = {
     image: "https://cdn4.iconfinder.com/data/icons/general-business/150/Invite-512.png",
     emoji: "📨",
   },
-  INFORMATION: {
-    name: "Information",
-    image: "https://icons.iconarchive.com/icons/graphicloads/100-flat/128/information-icon.png",
-    emoji: "🪧",
-  },
   MODERATION: {
     name: "Moderation",
     enabled: config.MODERATION.ENABLED,

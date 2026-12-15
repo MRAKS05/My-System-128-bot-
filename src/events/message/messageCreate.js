@@ -1,32 +1,35 @@
 const { commandHandler, automodHandler, statsHandler } = require("@src/handlers");
 const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
+const { logMessageCreate } = require("@helpers/LogUtils");
 const { getAfk, clearAfk, afkTimestamp } = require("@helpers/Afk");
+const { parseCommand, isBotMentionOnly } = require("@helpers/Utils");
 
 /**
  * @param {import('@src/structures').BotClient} client
  * @param {import('discord.js').Message} message
  */
 module.exports = async (client, message) => {
-  if (!message.guild || message.author.bot) return;
+  if (!message.guild) return;
   if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(message.guild.id)) return;
   const settings = await getSettings(message.guild);
+
+  // log every visible message, including bot output, then stop command processing for bots
+  logMessageCreate(message, settings).catch(() => {});
+  if (message.author.bot) return;
 
   // command handler
   let isCommand = false;
   if (PREFIX_COMMANDS.ENABLED) {
-    // check for bot mentions
-    if (message.content.includes(`${client.user.id}`)) {
-      message.channel.safeSend(`> My prefix is \`${settings.prefix}\``);
-    }
-
-    if (message.content && message.content.startsWith(settings.prefix)) {
-      const invoke = message.content.replace(`${settings.prefix}`, "").split(/\s+/)[0];
-      const cmd = client.getCommand(invoke);
+    const invocation = parseCommand(message.content, settings.prefix, client.user.id);
+    if (invocation) {
+      const cmd = client.getCommand(invocation.invoke);
       if (cmd) {
         isCommand = true;
-        commandHandler.handlePrefixCommand(message, cmd, settings);
+        await commandHandler.handlePrefixCommand(message, cmd, settings, invocation.invoke, invocation.args);
       }
+    } else if (isBotMentionOnly(message.content, client.user.id)) {
+      await message.channel.safeSend(`> My prefix is \`${settings.prefix}\`.`);
     }
   }
 

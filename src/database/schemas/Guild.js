@@ -57,6 +57,7 @@ const Schema = new mongoose.Schema({
     ],
   },
   modlog_channel: String,
+  msglog_channels: { type: [String], default: [] },
   max_warn: {
     action: {
       type: String,

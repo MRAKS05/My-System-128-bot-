@@ -1,4 +1,4 @@
-const { canModerate } = require("@helpers/ModUtils");
+const { canModerate, logModeration } = require("@helpers/ModUtils");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -103,7 +103,12 @@ async function nickname({ member, guild }, target, name) {
   }
 
   try {
+    const oldName = target.nickname || target.user.username;
     await target.setNickname(name);
+    await logModeration(member, target, name ? "Nickname changed" : "Nickname reset", "NICK", {
+      before: oldName,
+      after: name || target.user.username,
+    });
     return `Successfully ${name ? "changed" : "reset"} nickname of ${target.user.username}`;
   } catch (ex) {
     return `Failed to ${name ? "change" : "reset"} nickname for ${target.displayName}. Did you provide a valid name?`;

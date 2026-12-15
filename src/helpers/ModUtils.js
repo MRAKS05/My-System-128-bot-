@@ -1,10 +1,11 @@
 const { Collection, EmbedBuilder, GuildMember } = require("discord.js");
-const { MODERATION } = require("@root/config");
+const { MODERATION, EMBED_COLORS } = require("@root/config");
 
 // Utils
 const { containsLink } = require("@helpers/Utils");
 const { error } = require("@helpers/Logger");
 const { notifyTarget } = require("@helpers/ModResponses");
+const { sendLog } = require("@helpers/LogUtils");
 
 // Schemas
 const { getSettings } = require("@schemas/Guild");
@@ -29,104 +30,75 @@ const memberInteract = (issuer, target) => {
  * @param {Object} data
  */
 const logModeration = async (issuer, target, reason, type, data = {}) => {
-  if (!type) return;
+  if (!type || !issuer?.guild) return;
+  const action = type.toUpperCase();
   const { guild } = issuer;
-  const settings = await getSettings(guild);
 
-  let logChannel;
-  if (settings.modlog_channel) logChannel = guild.channels.cache.get(settings.modlog_channel);
+  try {
+    const settings = await getSettings(guild);
+    const isMember = target instanceof GuildMember;
+    const targetUser = isMember ? target.user : target;
+    const targetName = isMember ? target.displayName : targetUser?.tag;
+    const targetId = targetUser?.id;
+    const targetAvatar = typeof targetUser?.displayAvatarURL === "function" ? targetUser.displayAvatarURL() : null;
 
-  const embed = new EmbedBuilder().setFooter({
-    text: `By ${issuer.displayName} • ${issuer.id}`,
-    iconURL: issuer.displayAvatarURL(),
-  });
+    const embed = new EmbedBuilder()
+      .setColor(MODERATION.EMBED_COLORS[action] || EMBED_COLORS.BOT_EMBED)
+      .setFooter({
+        text: `By ${issuer.displayName} • ${issuer.id}`,
+        iconURL: issuer.displayAvatarURL(),
+      })
+      .setTimestamp();
 
-  const fields = [];
-  switch (type.toUpperCase()) {
-    case "PURGE":
-      embed.setAuthor({ name: `Moderation - ${type}` });
-      fields.push(
-        { name: "Purge Type", value: data.purgeType, inline: true },
-        { name: "Messages", value: data.deletedCount.toString(), inline: true },
-        { name: "Channel", value: `#${data.channel.name} [${data.channel.id}]`, inline: false }
-      );
-      break;
+    const fields = [];
+    switch (action) {
+      case "PURGE":
+        fields.push(
+          { name: "Purge Type", value: data.purgeType || "UNKNOWN", inline: true },
+          { name: "Messages", value: String(data.deletedCount ?? 0), inline: true },
+          {
+            name: "Channel",
+            value: data.channel ? `${data.channel.toString()} [${data.channel.id}]` : "Unknown",
+            inline: false,
+          }
+        );
+        break;
 
-    case "TIMEOUT":
-      embed.setColor(MODERATION.EMBED_COLORS.TIMEOUT);
-      break;
+      case "NICK":
+        if (targetName) fields.push({ name: "Member", value: `${targetName} [${targetId}]`, inline: false });
+        fields.push(
+          { name: "Before", value: data.before || "None", inline: true },
+          { name: "After", value: data.after || "None", inline: true }
+        );
+        break;
 
-    case "UNTIMEOUT":
-      embed.setColor(MODERATION.EMBED_COLORS.UNTIMEOUT);
-      break;
+      default:
+        if (targetName) {
+          fields.push({ name: isMember ? "Member" : "User", value: `${targetName} [${targetId}]`, inline: false });
+        }
+        fields.push({ name: "Reason", value: reason || "No reason provided", inline: false });
 
-    case "KICK":
-      embed.setColor(MODERATION.EMBED_COLORS.KICK);
-      break;
+        if (action === "TIMEOUT" && target?.communicationDisabledUntilTimestamp) {
+          fields.push({
+            name: "Expires",
+            value: `<t:${Math.round(target.communicationDisabledUntilTimestamp / 1000)}:R>`,
+            inline: true,
+          });
+        }
+        if (action === "MOVE" && data.channel) {
+          fields.push({ name: "Moved to", value: data.channel.toString(), inline: true });
+        }
+        break;
+    }
 
-    case "SOFTBAN":
-      embed.setColor(MODERATION.EMBED_COLORS.SOFTBAN);
-      break;
+    if (targetAvatar && action !== "PURGE" && action !== "NICK") embed.setThumbnail(targetAvatar);
+    embed.setAuthor({ name: `Moderation - ${action}` }).setFields(fields);
 
-    case "BAN":
-      embed.setColor(MODERATION.EMBED_COLORS.BAN);
-      break;
-
-    case "UNBAN":
-      embed.setColor(MODERATION.EMBED_COLORS.UNBAN);
-      break;
-
-    case "VMUTE":
-      embed.setColor(MODERATION.EMBED_COLORS.VMUTE);
-      break;
-
-    case "VUNMUTE":
-      embed.setColor(MODERATION.EMBED_COLORS.VUNMUTE);
-      break;
-
-    case "DEAFEN":
-      embed.setColor(MODERATION.EMBED_COLORS.DEAFEN);
-      break;
-
-    case "UNDEAFEN":
-      embed.setColor(MODERATION.EMBED_COLORS.UNDEAFEN);
-      break;
-
-    case "DISCONNECT":
-      embed.setColor(MODERATION.EMBED_COLORS.DISCONNECT);
-      break;
-
-    case "MOVE":
-      embed.setColor(MODERATION.EMBED_COLORS.MOVE);
-      break;
+    await addModLogToDb(issuer, targetUser, reason, action).catch((ex) => error("addModLogToDb", ex));
+    if (settings.modlog_channel) await sendLog(guild, settings.modlog_channel, { embeds: [embed] });
+  } catch (ex) {
+    error("logModeration", ex);
   }
-
-  if (type.toUpperCase() !== "PURGE") {
-    embed.setAuthor({ name: `Moderation - ${type}` }).setThumbnail(target.displayAvatarURL());
-
-    if (target instanceof GuildMember) {
-      fields.push({ name: "Member", value: `${target.displayName} [${target.id}]`, inline: false });
-    } else {
-      fields.push({ name: "User", value: `${target.tag} [${target.id}]`, inline: false });
-    }
-
-    fields.push({ name: "Reason", value: reason || "No reason provided", inline: false });
-
-    if (type.toUpperCase() === "TIMEOUT") {
-      fields.push({
-        name: "Expires",
-        value: `<t:${Math.round(target.communicationDisabledUntilTimestamp / 1000)}:R>`,
-        inline: true,
-      });
-    }
-    if (type.toUpperCase() === "MOVE") {
-      fields.push({ name: "Moved to", value: data.channel.name, inline: true });
-    }
-  }
-
-  embed.setFields(fields);
-  await addModLogToDb(issuer, target, reason, type.toUpperCase());
-  if (logChannel) logChannel.safeSend({ embeds: [embed] });
 };
 
 module.exports = class ModUtils {
@@ -248,7 +220,7 @@ module.exports = class ModUtils {
       }
 
       const deletedMessages = await channel.bulkDelete(toDelete, true);
-      await logModeration(issuer, "", "", "Purge", {
+      await logModeration(issuer, null, "", "Purge", {
         purgeType: type,
         channel: channel,
         deletedCount: deletedMessages.size,
@@ -272,7 +244,7 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
-      logModeration(issuer, target, reason, "Warn");
+      await logModeration(issuer, target, reason, "Warn");
       const memberDb = await getMember(issuer.guild.id, target.id);
       memberDb.warnings += 1;
       const settings = await getSettings(issuer.guild);
@@ -307,7 +279,7 @@ module.exports = class ModUtils {
     try {
       await target.timeout(ms, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "timeout", reason, duration: ms });
-      logModeration(issuer, target, reason, "Timeout");
+      await logModeration(issuer, target, reason, "Timeout");
       return true;
     } catch (ex) {
       error("timeoutTarget", ex);
@@ -329,7 +301,7 @@ module.exports = class ModUtils {
     try {
       await target.timeout(null, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "untimeout", reason });
-      logModeration(issuer, target, reason, "UnTimeout");
+      await logModeration(issuer, target, reason, "UnTimeout");
       return true;
     } catch (ex) {
       error("unTimeoutTarget", ex);
@@ -350,7 +322,7 @@ module.exports = class ModUtils {
     try {
       await notifyTarget(target, { guild: issuer.guild, action: "kick", reason });
       await target.kick(reason);
-      logModeration(issuer, target, reason, "Kick");
+      await logModeration(issuer, target, reason, "Kick");
       return true;
     } catch (ex) {
       error("kickTarget", ex);
@@ -372,7 +344,7 @@ module.exports = class ModUtils {
       await notifyTarget(target, { guild: issuer.guild, action: "softban", reason });
       await target.ban({ deleteMessageDays: 7, reason });
       await issuer.guild.members.unban(target.user);
-      logModeration(issuer, target, reason, "Softban");
+      await logModeration(issuer, target, reason, "Softban");
       return true;
     } catch (ex) {
       error("softbanTarget", ex);
@@ -395,7 +367,7 @@ module.exports = class ModUtils {
     try {
       await notifyTarget(target, { guild: issuer.guild, action: "ban", reason });
       await issuer.guild.bans.create(target.id, { days: 0, reason });
-      logModeration(issuer, target, reason, "Ban");
+      await logModeration(issuer, target, reason, "Ban");
       return true;
     } catch (ex) {
       error(`banTarget`, ex);
@@ -413,7 +385,7 @@ module.exports = class ModUtils {
     try {
       await issuer.guild.bans.remove(target, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "unban", reason });
-      logModeration(issuer, target, reason, "UnBan");
+      await logModeration(issuer, target, reason, "UnBan");
       return true;
     } catch (ex) {
       error(`unBanTarget`, ex);
@@ -437,7 +409,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.setMute(true, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "vmute", reason });
-      logModeration(issuer, target, reason, "Vmute");
+      await logModeration(issuer, target, reason, "Vmute");
       return true;
     } catch (ex) {
       error(`vMuteTarget`, ex);
@@ -461,7 +433,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.setMute(false, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "vunmute", reason });
-      logModeration(issuer, target, reason, "Vmute");
+      await logModeration(issuer, target, reason, "Vunmute");
       return true;
     } catch (ex) {
       error(`vUnmuteTarget`, ex);
@@ -485,7 +457,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.setDeaf(true, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "deafen", reason });
-      logModeration(issuer, target, reason, "Deafen");
+      await logModeration(issuer, target, reason, "Deafen");
       return true;
     } catch (ex) {
       error(`deafenTarget`, ex);
@@ -509,7 +481,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.setDeaf(false, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "undeafen", reason });
-      logModeration(issuer, target, reason, "unDeafen");
+      await logModeration(issuer, target, reason, "Undeafen");
       return true;
     } catch (ex) {
       error(`unDeafenTarget`, ex);
@@ -532,7 +504,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.disconnect(reason);
       await notifyTarget(target, { guild: issuer.guild, action: "disconnect", reason });
-      logModeration(issuer, target, reason, "Disconnect");
+      await logModeration(issuer, target, reason, "Disconnect");
       return true;
     } catch (ex) {
       error(`unDeafenTarget`, ex);
@@ -559,7 +531,7 @@ module.exports = class ModUtils {
     try {
       await target.voice.setChannel(channel, reason);
       await notifyTarget(target, { guild: issuer.guild, action: "move", reason });
-      logModeration(issuer, target, reason, "Move", { channel });
+      await logModeration(issuer, target, reason, "Move", { channel });
       return true;
     } catch (ex) {
       error(`moveTarget`, ex);
@@ -567,3 +539,5 @@ module.exports = class ModUtils {
     }
   }
 };
+
+module.exports.logModeration = logModeration;

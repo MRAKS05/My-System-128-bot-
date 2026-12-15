@@ -31,8 +31,7 @@ After changing commands, restart the bot so slash commands re-register to the gu
 
 - **Moderation:** ban, unban, timeout, warn, purge, voice moderation, setnick, etc.
 - **Auto Moderation:** anti-spam, anti-massmention, anti-ghostping, auto-delete, strikes.
-- **Admin Configuration:** autorole, counters, reaction roles, modlog.
-- **Information:** user, channel, role, guild info, avatar, bot stats and uptime.
+- **Admin Configuration:** autorole, counters, reaction roles, modlog, message logging.
 - **Utility:** help, translate, bigemoji, github and more.
 - **Social:** reputation system (`rep`, `rep give`, `rep view`) and anime reactions (`hug`, `kiss`, `cuddle`, `pat`, ...).
 - **Fun:** memes, facts, animal images, coin/text flip, games.

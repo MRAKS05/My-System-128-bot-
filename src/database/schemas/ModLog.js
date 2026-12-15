@@ -32,6 +32,7 @@ const Schema = new mongoose.Schema(
         "UNDEAFEN",
         "DISCONNECT",
         "MOVE",
+        "NICK",
       ],
     },
   },
@@ -53,7 +54,7 @@ module.exports = {
   addModLogToDb: async (admin, target, reason, type) =>
     await new Model({
       guild_id: admin.guild.id,
-      member_id: target.id,
+      member_id: target?.id,
       reason,
       admin: {
         id: admin.id,

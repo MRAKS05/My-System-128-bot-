@@ -13,6 +13,6 @@ description: 10 commands
 | **!paste \<title> \<content>** | **/paste**     | paste something in sourceb.in                 |
 | **!pokedex \<pokemon>**        | **/pokedex**   | shows pokemon information                     |
 | **!proxies \<type>**           | **/proxies**   | fetch various proxies (http, socks4 & socks5) |
-| **!tr \<code> \<content>**     | **/translate** | translate from one language to other          |
+| **!tr [code] [content]**       | **/translate** | translate text or a replied message            |
 | **!urban \<word>**             | **/urban**     | searches the urban dictionary                 |
 | **!weather \<place>**          | **/weather**   | get weather information                       |

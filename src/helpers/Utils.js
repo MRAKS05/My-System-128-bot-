@@ -33,6 +33,46 @@ module.exports = class Utils {
   }
 
   /**
+   * Parse a prefix or bot-mention command invocation
+   * @param {string} content
+   * @param {string} prefix
+   * @param {string} botId
+   * @returns {{ invoke: string, args: string[] }|null}
+   */
+  static parseCommand(content, prefix, botId) {
+    if (typeof content !== "string" || !content.trim()) return null;
+    const text = content.trimStart();
+    let rest = null;
+
+    if (prefix && text.toLowerCase().startsWith(prefix.toLowerCase())) {
+      rest = text.slice(prefix.length);
+    } else {
+      const mention = text.match(/^<@!?(\d+)>/);
+      if (!mention || mention[1] !== botId) return null;
+      rest = text.slice(mention[0].length).trimStart();
+      if (prefix && rest.toLowerCase().startsWith(prefix.toLowerCase())) {
+        rest = rest.slice(prefix.length);
+      }
+    }
+
+    const parts = rest.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return null;
+    const invoke = parts.shift().toLowerCase();
+    return { invoke, args: parts };
+  }
+
+  /**
+   * Check if the content is only a mention of the bot
+   * @param {string} content
+   * @param {string} botId
+   */
+  static isBotMentionOnly(content, botId) {
+    if (typeof content !== "string") return false;
+    const match = content.trim().match(/^<@!?(\d+)>$/);
+    return Boolean(match && match[1] === botId);
+  }
+
+  /**
    * Checks if a string is a valid Hex color
    * @param {string} text
    */

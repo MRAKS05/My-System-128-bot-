@@ -1,5 +1,6 @@
 const { EmbedBuilder } = require("discord.js");
 const { getSettings } = require("@schemas/Guild");
+const { logMessageDelete, sendLog } = require("@helpers/LogUtils");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -7,7 +8,10 @@ const { getSettings } = require("@schemas/Guild");
  */
 module.exports = async (client, message) => {
   if (message.partial) return;
-  if (message.author.bot || !message.guild) return;
+  if (!message.guild) return;
+
+  logMessageDelete(message).catch(() => {});
+  if (message.author.bot) return;
 
   const settings = await getSettings(message.guild);
   if (!settings.automod.anti_ghostping || !settings.modlog_channel) return;
@@ -15,9 +19,6 @@ module.exports = async (client, message) => {
 
   // Check message if it contains mentions
   if (members.size > 0 || roles.size > 0 || everyone) {
-    const logChannel = message.guild.channels.cache.get(settings.modlog_channel);
-    if (!logChannel) return;
-
     const embed = new EmbedBuilder()
       .setAuthor({ name: "Ghost ping detected" })
       .setDescription(
@@ -44,6 +45,6 @@ module.exports = async (client, message) => {
       )
       .setFooter({ text: `Sent at: ${message.createdAt}` });
 
-    logChannel.safeSend({ embeds: [embed] });
+    await sendLog(message.guild, settings.modlog_channel, { embeds: [embed] });
   }
 };

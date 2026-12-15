@@ -1,9 +1,6 @@
 const { EmbedBuilder } = require("discord.js");
 const { getJson } = require("@helpers/HttpUtils");
 const { EMBED_COLORS } = require("@root/config");
-const NekosLife = require("nekos.life");
-
-const neko = new NekosLife();
 
 /**
  * Fetch a reaction image and build the embed
@@ -12,19 +9,9 @@ const neko = new NekosLife();
  */
 module.exports = async (category, user) => {
   try {
-    let imageUrl;
-
-    // some-random api
-    if (category === "wink") {
-      const response = await getJson("https://some-random-api.com/animu/wink");
-      if (!response.success) throw new Error("API error");
-      imageUrl = response.data.link;
-    }
-
-    // neko api
-    else {
-      imageUrl = (await neko[category]()).url;
-    }
+    const response = await getJson(`https://nekos.best/api/v2/${category}`);
+    const imageUrl = response.success ? response.data?.results?.[0]?.url : null;
+    if (!imageUrl) throw new Error("API error");
 
     return new EmbedBuilder()
       .setImage(imageUrl)

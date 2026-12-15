@@ -11,11 +11,19 @@ module.exports = {
    * @param {import('discord.js').Message} message
    * @param {import("@structures/Command")} cmd
    * @param {object} settings
+   * @param {string} [invokeArg]
+   * @param {string[]} [argsArg]
    */
-  handlePrefixCommand: async function (message, cmd, settings) {
+  handlePrefixCommand: async function (message, cmd, settings, invokeArg, argsArg) {
     const prefix = settings.prefix;
-    const args = message.content.replace(prefix, "").split(/\s+/);
-    const invoke = args.shift().toLowerCase();
+    let args = argsArg;
+    let invoke = invokeArg;
+
+    if (!Array.isArray(args) || !invoke) {
+      const parts = message.content.slice(prefix.length).trim().split(/\s+/).filter(Boolean);
+      invoke = (invoke || parts.shift() || cmd.name).toLowerCase();
+      args = Array.isArray(args) ? args : parts;
+    }
 
     const data = {};
     data.settings = settings;

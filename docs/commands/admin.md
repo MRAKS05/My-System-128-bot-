@@ -75,7 +75,20 @@ Each time a member tries to break the automated rule, he/she **receives a strike
 - **Usage**: `!modlog <channel|off>`
 
 {% hint style="info" %}
-Moderation logging enable logging of all **moderation actions** and **automod events**
+Moderation logging records all **moderation actions**, **warn/kick/ban/voice actions**, **nickname changes** and **automod events**
+{% endhint %}
+
+### Message Logging
+
+- **Description**: log messages sent, edited, deleted and bulk-deleted from your server
+- **Usage**:
+  - `!msglog add <#channel>`
+  - `!msglog remove <#channel>`
+  - `!msglog list`
+  - `!msglog off`
+
+{% hint style="info" %}
+You can configure up to 5 message log channels. Log channels are automatically excluded from logging to avoid loops.
 {% endhint %}
 
 ### Flag Translations
