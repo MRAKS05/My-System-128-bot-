@@ -283,8 +283,8 @@ module.exports = class ModUtils {
       // graduated escalation takes precedence over the legacy max_warn limit
       const escalated = await ModUtils.escalateWarns(issuer.guild, target, memberDb.warnings);
 
-      // legacy fallback (only when no escalation rule matched)
-      if (!escalated && memberDb.warnings === settings.max_warn.limit) {
+      // legacy fallback only when no explicit escalation rules are configured
+      if (!settings.warn_escalation?.length && !escalated && memberDb.warnings === settings.max_warn.limit) {
         await ModUtils.addModAction(
           issuer.guild.members.me,
           target,
