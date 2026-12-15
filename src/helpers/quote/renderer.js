@@ -252,6 +252,43 @@ function lineWidth(ctx, line, size) {
 }
 
 /**
+ * Wrap segments and cut overflow cleanly with an ellipsis
+ * @param {import('@napi-rs/canvas').SKRSContext2D} ctx
+ * @param {Array} chunks
+ * @param {number} size
+ * @param {number} maxWidth
+ */
+function fitWrapped(ctx, chunks, size, maxWidth) {
+  let list = chunks;
+  let wrapped = wrapChunks(ctx, list, size, maxWidth);
+  if (wrapped.length <= MAX_LINES) return wrapped;
+
+  let truncated = false;
+  while (wrapped.length > MAX_LINES && list.length > 1) {
+    list = list.slice(0, -1);
+    while (list.length && list[list.length - 1] === null) list = list.slice(0, -1);
+    truncated = true;
+    wrapped = wrapChunks(ctx, list, size, maxWidth);
+  }
+  wrapped = wrapped.slice(0, MAX_LINES);
+
+  if (truncated && wrapped.length) {
+    const last = wrapped[wrapped.length - 1];
+    const space = ctx.measureText(" ").width;
+    const widthOf = (line) =>
+      line.reduce((sum, chunk) => sum + chunk.reduce((s, token) => s + tokenWidth(ctx, token, size), 0), 0) +
+      space * Math.max(0, line.length - 1);
+    const ellipsis = [["w", "…"]];
+
+    while (last.length > 0 && widthOf([...last, ellipsis]) > maxWidth) last.pop();
+    if (last.length === 0 || widthOf([...last, ellipsis]) <= maxWidth) last.push(ellipsis);
+    else last[last.length - 1] = ellipsis;
+  }
+
+  return wrapped;
+}
+
+/**
  * Render a quote image
  * @param {Object} source
  * @param {Array|string} source.content
@@ -314,13 +351,14 @@ async function renderQuote(source, prefs, emojis = new Map()) {
   const maxTextHeight = area.bottom - area.top - authorHeight;
   const maxWidth = area.right - area.left;
 
-  let size = 18;
+  let size = 16;
   let lines = [];
-  let lineHeight = 24;
+  let lineHeight = 21;
+  const chunks = toChunks(segments);
 
-  for (let candidate = 64; candidate >= 18; candidate -= 2) {
+  for (let candidate = 64; candidate >= 16; candidate -= 2) {
     ctx.font = `${candidate}px ${face}`;
-    const wrapped = wrapChunks(ctx, toChunks(segments), candidate, maxWidth);
+    const wrapped = wrapChunks(ctx, chunks, candidate, maxWidth);
     const height = Math.round(candidate * 1.3);
     if (wrapped.length <= MAX_LINES && height * wrapped.length <= maxTextHeight) {
       size = candidate;
@@ -332,7 +370,8 @@ async function renderQuote(source, prefs, emojis = new Map()) {
 
   if (!lines.length) {
     ctx.font = `${size}px ${face}`;
-    lines = wrapChunks(ctx, toChunks(segments), size, maxWidth).slice(0, MAX_LINES);
+    lineHeight = Math.round(size * 1.3);
+    lines = fitWrapped(ctx, chunks, size, maxWidth).slice(0, MAX_LINES);
   }
 
   const blockHeight = lineHeight * lines.length + authorHeight;

@@ -4,6 +4,7 @@ const { getSettings } = require("@schemas/Guild");
 const { logMessageCreate } = require("@helpers/LogUtils");
 const { getAfk, clearAfk, afkTimestamp, addPing, drainPings } = require("@helpers/Afk");
 const { parseCommand, isBotMentionOnly } = require("@helpers/Utils");
+const ResponseUI = require("@helpers/ResponseUI");
 
 const afkNoticeCooldown = new Map();
 const AFK_NOTICE_MS = 60 * 1000;
@@ -30,9 +31,12 @@ module.exports = async (client, message) => {
       if (cmd) {
         isCommand = true;
         await commandHandler.handlePrefixCommand(message, cmd, settings, invocation.invoke, invocation.args);
+      } else {
+        isCommand = true;
+        await message.safeReply(ResponseUI.commandNotFound(invocation.invoke, settings.prefix));
       }
     } else if (isBotMentionOnly(message.content, client.user.id)) {
-      await message.channel.safeSend(`> My prefix is \`${settings.prefix}\`.`);
+      await message.channel.safeSend(ResponseUI.prefixInfo(settings.prefix));
     }
   }
 

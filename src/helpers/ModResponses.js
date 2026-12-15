@@ -243,26 +243,25 @@ function getModResponseEmbed(action, details = {}) {
       ? EMBED_COLORS.WARNING
       : EMBED_COLORS.ERROR;
 
-  const fields = [
-    { name: "ACTION", value: STATUS_LABELS[action] || String(action).toUpperCase(), inline: true },
-  ];
-  if (target) fields.push({ name: "TARGET", value: String(target).slice(0, 1024), inline: true });
-  if (moderator) fields.push({ name: "MODERATOR", value: String(moderator).slice(0, 1024), inline: true });
-  fields.push({ name: "REASON", value: String(reason || "No reason provided").slice(0, 1024) });
+  const rows = [["action", STATUS_LABELS[action] || String(action).toUpperCase()]];
+  if (target) rows.push(["target", target]);
+  if (moderator) rows.push(["moderator", moderator]);
+  rows.push(["reason", reason || "No reason provided"]);
   for (const extra of extras) {
     if (!extra?.name || extra?.value === undefined) continue;
-    fields.push({
-      name: extra.name,
-      value: String(extra.value).slice(0, 1024),
-      inline: extra.inline ?? true,
-    });
+    rows.push([String(extra.name).toLowerCase(), extra.value]);
   }
+
+  const body = rows
+    .map(([key, value]) => `${key.padEnd(10)} : ${String(value).replace(/\n+/g, " ").slice(0, 500)}`)
+    .join("\n");
+  const description = ["```", body, "```"].join("\n");
 
   const embed = new EmbedBuilder()
     .setColor(color)
     .setTitle(comment.slice(0, 256))
-    .addFields(fields)
-    .setFooter({ text: `SYSTEM 128 // ${STATUS_LABELS[action] || String(action).toUpperCase()}` })
+    .setDescription(description.slice(0, 4096))
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
 
   return { embeds: [embed] };

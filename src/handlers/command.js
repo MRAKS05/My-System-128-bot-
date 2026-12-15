@@ -1,7 +1,7 @@
 const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
 const { PREFIX_COMMANDS, EMBED_COLORS } = require("@root/config");
-const { parsePermissions } = require("@helpers/Utils");
 const { timeformat } = require("@helpers/Utils");
+const ResponseUI = require("@helpers/ResponseUI");
 const { getSettings } = require("@schemas/Guild");
 
 const cooldownCache = new Map();
@@ -44,14 +44,14 @@ module.exports = {
     // check user permissions
     if (cmd.userPermissions && cmd.userPermissions?.length > 0) {
       if (!message.channel.permissionsFor(message.member).has(cmd.userPermissions)) {
-        return message.safeReply(`You need ${parsePermissions(cmd.userPermissions)} for this command`);
+        return message.safeReply(ResponseUI.missingUserPermissions(cmd.userPermissions));
       }
     }
 
     // check bot permissions
     if (cmd.botPermissions && cmd.botPermissions.length > 0) {
       if (!message.channel.permissionsFor(message.guild.members.me).has(cmd.botPermissions)) {
-        return message.safeReply(`I need ${parsePermissions(cmd.botPermissions)} for this command`);
+        return message.safeReply(ResponseUI.missingBotPermissions(cmd.botPermissions));
       }
     }
 
@@ -65,7 +65,7 @@ module.exports = {
     if (cmd.cooldown > 0) {
       const remaining = getRemainingCooldown(message.author.id, cmd);
       if (remaining > 0) {
-        return message.safeReply(`You are on cooldown. You can again use the command in \`${timeformat(remaining)}\``);
+        return message.safeReply(ResponseUI.cooldown(remaining));
       }
     }
 
@@ -73,7 +73,7 @@ module.exports = {
       await cmd.messageRun(message, args, data);
     } catch (ex) {
       message.client.logger.error("messageRun", ex);
-      message.safeReply("An error occurred while running this command");
+      message.safeReply(ResponseUI.commandError());
     } finally {
       if (cmd.cooldown > 0) applyCooldown(message.author.id, cmd);
     }
@@ -84,7 +84,7 @@ module.exports = {
    */
   handleSlashCommand: async function (interaction) {
     const cmd = interaction.client.slashCommands.get(interaction.commandName);
-    if (!cmd) return interaction.reply({ content: "An error has occurred", ephemeral: true }).catch(() => {});
+    if (!cmd) return interaction.reply({ content: ResponseUI.unknownCommandInternal(), ephemeral: true }).catch(() => {});
 
     // callback validations
     if (cmd.validations) {
@@ -102,7 +102,7 @@ module.exports = {
     if (interaction.member && cmd.userPermissions?.length > 0) {
       if (!interaction.member.permissions.has(cmd.userPermissions)) {
         return interaction.reply({
-          content: `You need ${parsePermissions(cmd.userPermissions)} for this command`,
+          content: ResponseUI.missingUserPermissions(cmd.userPermissions),
           ephemeral: true,
         });
       }
@@ -112,7 +112,7 @@ module.exports = {
     if (cmd.botPermissions && cmd.botPermissions.length > 0) {
       if (!interaction.guild.members.me.permissions.has(cmd.botPermissions)) {
         return interaction.reply({
-          content: `I need ${parsePermissions(cmd.botPermissions)} for this command`,
+          content: ResponseUI.missingBotPermissions(cmd.botPermissions),
           ephemeral: true,
         });
       }
@@ -123,7 +123,7 @@ module.exports = {
       const remaining = getRemainingCooldown(interaction.user.id, cmd);
       if (remaining > 0) {
         return interaction.reply({
-          content: `You are on cooldown. You can again use the command in \`${timeformat(remaining)}\``,
+          content: ResponseUI.cooldown(remaining),
           ephemeral: true,
         });
       }
@@ -134,7 +134,7 @@ module.exports = {
       const settings = await getSettings(interaction.guild);
       await cmd.interactionRun(interaction, { settings });
     } catch (ex) {
-      await interaction.followUp("Oops! An error occurred while running the command");
+      await interaction.followUp(ResponseUI.commandError());
       interaction.client.logger.error("interactionRun", ex);
     } finally {
       if (cmd.cooldown > 0) applyCooldown(interaction.user.id, cmd);
@@ -163,8 +163,11 @@ module.exports = {
       if (cmd.cooldown) desc += `\n**Cooldown:** ${timeformat(cmd.cooldown)}`;
     }
 
-    const embed = new EmbedBuilder().setColor(EMBED_COLORS.BOT_EMBED).setDescription(desc);
-    if (title) embed.setAuthor({ name: title });
+    const embed = new EmbedBuilder()
+      .setColor(EMBED_COLORS.BOT_EMBED)
+      .setAuthor({ name: `SYSTEM 128 // ${String(title).toUpperCase()}` })
+      .setDescription(desc)
+      .setFooter({ text: "SYSTEM 128 // COMMAND INDEX" });
     return embed;
   },
 
@@ -186,7 +189,11 @@ module.exports = {
       desc += `\n**Cooldown:** ${timeformat(cmd.cooldown)}`;
     }
 
-    return new EmbedBuilder().setColor(EMBED_COLORS.BOT_EMBED).setDescription(desc);
+    return new EmbedBuilder()
+      .setColor(EMBED_COLORS.BOT_EMBED)
+      .setAuthor({ name: "SYSTEM 128 // COMMAND USAGE" })
+      .setDescription(desc)
+      .setFooter({ text: "SYSTEM 128 // COMMAND INDEX" });
   },
 };
 
