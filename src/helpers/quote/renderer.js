@@ -196,7 +196,7 @@ function splitLong(ctx, chunk, size, maxWidth) {
   for (const token of chunk) {
     const parts = token[0] === "w" && tokenWidth(ctx, token, size) > maxWidth ? [...token[1]] : [token[1]];
     for (const part of parts) {
-      const next = [token[0], part];
+      const next = token[0] === "w" ? ["w", part] : token;
       const partWidth = tokenWidth(ctx, next, size);
       if (current.length && width + partWidth > maxWidth) {
         pieces.push(current);
