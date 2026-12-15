@@ -51,10 +51,10 @@ for (const [alias, file] of Object.entries(FONT_FILES)) {
  */
 function pickFace(prefs) {
   const family = prefs.font === "sans" ? "Sans" : "Serif";
-  const weight = prefs.bold ? "B" : "R";
-  const style = prefs.italic ? "I" : "";
   const regular = `QT${family}R`;
-  const wanted = `QT${family}${weight}${style}`;
+  const wanted = prefs.bold
+    ? `QT${family}${prefs.italic ? "BI" : "B"}`
+    : `QT${family}${prefs.italic ? "I" : "R"}`;
 
   return registered.has(wanted) ? wanted : regular;
 }

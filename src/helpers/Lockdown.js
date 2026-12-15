@@ -41,7 +41,10 @@ async function lockdownGuild(guild, { channelIds, by } = {}) {
     if (!isTextChannel(channel)) continue;
 
     const previous = snapshotChannel(channel);
-    if (previous === false) continue; // already locked
+    if (previous === false) {
+      snapshots.set(channel.id, false); // already locked: keep the state to restore later
+      continue;
+    }
     snapshots.set(channel.id, previous);
 
     try {

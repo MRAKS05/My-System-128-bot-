@@ -75,7 +75,7 @@ module.exports = async (client, member) => {
           .setColor(EMBED_COLORS.ERROR)
           .setAuthor({ name: "AutoMod · Anti-Raid" })
           .setDescription(
-            `**${joins.length}** joins in **${raid.window}s**.\nLocked **${changed}** channel(s).\n` +
+            `**${joins.length}** joins in **${Math.round(windowMs / 1000)}s**.\nLocked **${changed}** channel(s).\n` +
               "Run `lockdown off` when it is safe to reopen."
           )
           .setTimestamp();
