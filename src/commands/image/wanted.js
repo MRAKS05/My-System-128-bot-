@@ -1,5 +1,5 @@
 const { wanted } = require("@helpers/images");
-const { createImageCommand } = require("./shared/run");
+const { createImageCommand } = require("@helpers/images/command");
 
 const BOUNTIES = [1, 5, 69, 420, 1000, 50000, 1000000, 999999999];
 

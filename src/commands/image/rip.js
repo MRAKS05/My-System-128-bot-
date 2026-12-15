@@ -1,5 +1,5 @@
 const { rip } = require("@helpers/images");
-const { createImageCommand } = require("./shared/run");
+const { createImageCommand } = require("@helpers/images/command");
 
 const EPITAPHS = [
   "Cause of death: skill issue.",

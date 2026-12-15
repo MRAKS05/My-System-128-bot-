@@ -102,17 +102,17 @@ module.exports = {
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
+            name: "token",
+            description: "token to be looked up in messages",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+          },
+          {
             name: "channel",
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
             required: false,
-          },
-          {
-            name: "token",
-            description: "token to be looked up in messages",
-            type: ApplicationCommandOptionType.String,
-            required: true,
           },
           {
             name: "amount",
@@ -128,17 +128,17 @@ module.exports = {
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
+            name: "user",
+            description: "user whose messages needs to be cleaned",
+            type: ApplicationCommandOptionType.User,
+            required: true,
+          },
+          {
             name: "channel",
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
             required: false,
-          },
-          {
-            name: "user",
-            description: "user whose messages needs to be cleaned",
-            type: ApplicationCommandOptionType.User,
-            required: true,
           },
           {
             name: "amount",

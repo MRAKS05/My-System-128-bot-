@@ -1,5 +1,5 @@
 const { jail } = require("@helpers/images");
-const { createImageCommand } = require("./shared/run");
+const { createImageCommand } = require("@helpers/images/command");
 
 module.exports = createImageCommand({
   name: "jail",
