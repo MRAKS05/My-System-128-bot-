@@ -8,5 +8,6 @@ module.exports = {
   reactionRoleHandler: require("./reactionRoles"),
   statsHandler: require("./stats"),
   suggestionHandler: require("./suggestion"),
+  tempbanHandler: require("./tempban"),
   ticketHandler: require("./ticket"),
 };

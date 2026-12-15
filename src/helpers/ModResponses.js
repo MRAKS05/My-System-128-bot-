@@ -81,6 +81,91 @@ const SUCCESS_MESSAGES = {
     "// MOVE EXECUTED // {target} is now in {channel}.",
     "SYSTEM NOTICE: {target} transferred to {channel}.",
   ],
+  tempban: [
+    "`SYSTEM 128 // TEMPORARY REVOCATION` — {target} has been banned for a limited time.",
+    "TARGET {target} suspended. The ban will expire automatically.",
+    "// TEMPBAN EXECUTED // {target} is offline until the timer runs out.",
+    "SYSTEM NOTICE: {target} has been temporarily removed from the network.",
+  ],
+  lockdown: [
+    "`SYSTEM 128 // LOCKDOWN` — {target} channel(s) sealed.",
+    "TRANSMISSION LOCKED. {target} channel(s) are now read-only.",
+    "// LOCKDOWN EXECUTED // {target} channel(s) silenced.",
+    "SYSTEM NOTICE: {target} channel(s) closed to general traffic.",
+  ],
+  unlock: [
+    "`SYSTEM 128 // LOCKDOWN LIFTED` — {target} channel(s) reopened.",
+    "TRANSMISSION RESTORED. {target} channel(s) are live again.",
+    "// UNLOCK EXECUTED // {target} channel(s) released.",
+    "SYSTEM NOTICE: {target} channel(s) reopened to general traffic.",
+  ],
+  roleAdd: [
+    "`SYSTEM 128 // ROLE GRANTED` — {target} received the role.",
+    "TARGET {target} updated. Role assigned.",
+    "// ROLE ADD EXECUTED // {target} now carries the role.",
+    "SYSTEM NOTICE: role granted to {target}.",
+  ],
+  roleRemove: [
+    "`SYSTEM 128 // ROLE REVOKED` — the role was removed from {target}.",
+    "TARGET {target} updated. Role stripped.",
+    "// ROLE REMOVE EXECUTED // {target} no longer carries the role.",
+    "SYSTEM NOTICE: role revoked from {target}.",
+  ],
+  unwarn: [
+    "`SYSTEM 128 // WARNING REMOVED` — one strike was erased from {target}'s record.",
+    "TARGET {target} partially cleared. Warning deleted.",
+    "// UNWARN EXECUTED // {target} lost one warning.",
+    "SYSTEM NOTICE: one warning removed from {target}.",
+  ],
+  mpreg: [
+    "`SYSTEM 128 // ANOMALY` — {target} is expecting. Science has no explanation.",
+    "TARGET {target} is eating for two now.",
+    "// BIOLOGY FAULT // {target} said it was just a big lunch.",
+    "SYSTEM NOTICE: {target} is pregnant. Do not ask how.",
+  ],
+  jail: [
+    "`SYSTEM 128 // DETAINED` — {target} is behind bars.",
+    "TARGET {target} detained for public incompetence.",
+    "// CONTAINMENT ACTIVE // {target} cannot leave.",
+    "SYSTEM NOTICE: {target} has been jailed.",
+  ],
+  wanted: [
+    "`SYSTEM 128 // BOUNTY POSTED` — {target} is wanted.",
+    "TARGET {target} flagged. Reward on sight.",
+    "// WANTED // {target} is dead or alive.",
+    "SYSTEM NOTICE: a bounty has been placed on {target}.",
+  ],
+  rip: [
+    "`SYSTEM 128 // SIGNAL LOST` — {target} is gone. Press F.",
+    "TARGET {target} has flatlined.",
+    "// MEMORIAL // {target} will not be missed.",
+    "SYSTEM NOTICE: {target} has been laid to rest.",
+  ],
+  punch: [
+    "`SYSTEM 128 // IMPACT` — {target} took a hit.",
+    "TARGET {target} received a fist. No further action.",
+    "// PUNCH EXECUTED // {target} is seeing stars.",
+  ],
+  bite: [
+    "`SYSTEM 128 // CONTACT` — {target} has been bitten.",
+    "TARGET {target} was bitten. Do not ask why.",
+    "// BITE EXECUTED // {target} now has teeth marks.",
+  ],
+  highfive: [
+    "`SYSTEM 128 // SYNC` — {target} completed a high five.",
+    "TARGET {target} and partner aligned. Contact confirmed.",
+    "// HIGH FIVE EXECUTED // {target} felt that.",
+  ],
+  yeet: [
+    "`SYSTEM 128 // LAUNCH` — {target} has been yeeted.",
+    "TARGET {target} left the atmosphere.",
+    "// YEET EXECUTED // {target} is no longer on the map.",
+  ],
+  baka: [
+    "`SYSTEM 128 // INSULT` — {target} is a baka.",
+    "TARGET {target} has been diagnosed as a baka.",
+    "// BAKA DETECTED // {target}, obviously.",
+  ],
 };
 
 const STATUS_LABELS = {
@@ -97,6 +182,12 @@ const STATUS_LABELS = {
   undeafen: "UNDEAFENED",
   disconnect: "DISCONNECTED FROM VOICE",
   move: "MOVED TO ANOTHER VOICE CHANNEL",
+  tempban: "TEMPORARILY BANNED",
+  lockdown: "LOCKED DOWN",
+  unlock: "LOCKDOWN LIFTED",
+  roleAdd: "ROLE GRANTED",
+  roleRemove: "ROLE REVOKED",
+  unwarn: "WARNING REMOVED",
 };
 
 /**
