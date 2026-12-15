@@ -24,6 +24,7 @@ const Schema = new mongoose.Schema(
         "UNTIMEOUT",
         "KICK",
         "SOFTBAN",
+        "TEMPBAN",
         "BAN",
         "UNBAN",
         "VMUTE",
@@ -68,7 +69,17 @@ module.exports = {
       guild_id: guildId,
       member_id: targetId,
       type: "WARN",
-    }).lean(),
+    })
+      .sort({ created_at: 1 })
+      .lean(),
+
+  removeWarningLog: async (guildId, targetId, warningId) =>
+    Model.deleteOne({
+      _id: warningId,
+      guild_id: guildId,
+      member_id: targetId,
+      type: "WARN",
+    }),
 
   clearWarningLogs: async (guildId, targetId) =>
     Model.deleteMany({

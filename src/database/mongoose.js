@@ -24,6 +24,8 @@ module.exports = {
     Guild: require("./schemas/Guild"),
     Member: require("./schemas/Member"),
     ReactionRoles: require("./schemas/ReactionRoles").model,
+    Tag: require("./schemas/Tag"),
+    TempBan: require("./schemas/TempBan"),
     ModLog: require("./schemas/ModLog").model,
     TranslateLog: require("./schemas/TranslateLog").model,
     User: require("./schemas/User"),

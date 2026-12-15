@@ -46,7 +46,29 @@ const Schema = new mongoose.Schema({
     anti_ghostping: Boolean,
     anti_massmention: Number,
     max_lines: Number,
+    badwords: { type: [String], default: [] },
+    allowed_links: { type: [String], default: [] },
+    ignored_roles: { type: [String], default: [] },
+    ignored_channels: { type: [String], default: [] },
+    min_account_age_days: { type: Number, default: 0 },
+    duplicates: { type: Boolean, default: false },
+    caps: { type: Boolean, default: false },
+    zalgo: { type: Boolean, default: false },
+    raid: {
+      enabled: { type: Boolean, default: false },
+      window: { type: Number, default: 60 },
+      joins: { type: Number, default: 10 },
+    },
   },
+  warn_escalation: [
+    {
+      _id: false,
+      limit: Number,
+      action: { type: String, enum: ["TIMEOUT", "KICK", "BAN"] },
+      duration: String,
+    },
+  ],
+  lockdown_channels: { type: [String], default: [] },
   invite: {
     tracking: Boolean,
     ranks: [

@@ -11,14 +11,34 @@ const { sendLog } = require("@helpers/LogUtils");
 const { getSettings } = require("@schemas/Guild");
 const { getMember } = require("@schemas/Member");
 const { addModLogToDb } = require("@schemas/ModLog");
+const { addTempBan, removeTempBan } = require("@schemas/TempBan");
+const { parseDuration, formatDuration } = require("@helpers/duration");
 
 const DEFAULT_TIMEOUT_HOURS = 24; //hours
+const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
+
+const DEFAULT_ESCALATION = [
+  { limit: 3, action: "TIMEOUT", duration: "1h" },
+  { limit: 5, action: "KICK" },
+  { limit: 7, action: "BAN" },
+];
 
 const memberInteract = (issuer, target) => {
   const { guild } = issuer;
   if (guild.ownerId === issuer.id) return true;
   if (guild.ownerId === target.id) return false;
   return issuer.roles.highest.position > target.roles.highest.position;
+};
+
+/**
+ * @param {import('discord.js').Message} message
+ */
+const hasImageAttachment = (message) => {
+  for (const attachment of message.attachments.values()) {
+    if (attachment.contentType?.startsWith("image/")) return true;
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(attachment.name || attachment.url || "")) return true;
+  }
+  return false;
 };
 
 /**
@@ -94,10 +114,12 @@ const logModeration = async (issuer, target, reason, type, data = {}) => {
     if (targetAvatar && action !== "PURGE" && action !== "NICK") embed.setThumbnail(targetAvatar);
     embed.setAuthor({ name: `Moderation - ${action}` }).setFields(fields);
 
-    await addModLogToDb(issuer, targetUser, reason, action).catch((ex) => error("addModLogToDb", ex));
+    const modLog = await addModLogToDb(issuer, targetUser, reason, action).catch((ex) => error("addModLogToDb", ex));
     if (settings.modlog_channel) await sendLog(guild, settings.modlog_channel, { embeds: [embed] });
+    return modLog || true;
   } catch (ex) {
     error("logModeration", ex);
+    return null;
   }
 };
 
@@ -176,6 +198,11 @@ module.exports = class ModUtils {
           messages = messages.filter(message => message.attachments.size > 0).first(amount);
           break;
         }
+        case "IMAGE": {
+          messages = await channel.messages.fetch({cache: false, force: true });
+          messages = messages.filter(hasImageAttachment).first(amount);
+          break;
+        }
         case "USER": {
           messages = await channel.messages.fetch({cache: false, force: true });
           messages = messages.filter(message => message.author.id === argument).first(amount);
@@ -192,6 +219,10 @@ module.exports = class ModUtils {
           toDelete.set(message.id, message);
         } else if (type === "ATTACHMENT") {
           if (message.attachments.size > 0) {
+            toDelete.set(message.id, message);
+          }
+        } else if (type === "IMAGE") {
+          if (hasImageAttachment(message)) {
             toDelete.set(message.id, message);
           }
         } else if (type === "BOT") {
@@ -249,9 +280,17 @@ module.exports = class ModUtils {
       memberDb.warnings += 1;
       const settings = await getSettings(issuer.guild);
 
-      // check if max warnings are reached
-      if (memberDb.warnings >= settings.max_warn.limit) {
-        await ModUtils.addModAction(issuer.guild.members.me, target, "Max warnings reached", settings.max_warn.action); // moderate
+      // graduated escalation takes precedence over the legacy max_warn limit
+      const escalated = await ModUtils.escalateWarns(issuer.guild, target, memberDb.warnings);
+
+      // legacy fallback (only when no escalation rule matched)
+      if (!escalated && memberDb.warnings === settings.max_warn.limit) {
+        await ModUtils.addModAction(
+          issuer.guild.members.me,
+          target,
+          "Max warnings reached",
+          settings.max_warn.action
+        ); // moderate
         memberDb.warnings = 0; // reset warnings
       }
 
@@ -262,6 +301,111 @@ module.exports = class ModUtils {
       error("warnTarget", ex);
       return "ERROR";
     }
+  }
+
+  /**
+   * Apply a moderation action and persist it
+   * @param {import('discord.js').Guild} guild
+   * @param {import('discord.js').GuildMember|import('discord.js').User} user
+   * @param {"BAN"|"TEMPBAN"|"UNBAN"|"KICK"|"TIMEOUT"|"UNTIMEOUT"} action
+   * @param {Object} [options]
+   * @param {number} [options.duration] duration in milliseconds (TIMEOUT/TEMPBAN)
+   * @param {string} [options.reason]
+   * @param {import('discord.js').GuildMember} [options.moderator]
+   */
+  static async punish(guild, user, action, { duration, reason, moderator } = {}) {
+    if (!guild || !user) return null;
+
+    const issuer = moderator?.guild ? moderator : guild.members.me;
+    if (!issuer) return "BOT_MISSING";
+
+    const act = String(action || "").toUpperCase();
+    const targetMember = await guild.members.fetch(user.id).catch(() => null);
+
+    if (targetMember && !memberInteract(issuer, targetMember)) return "MEMBER_PERM";
+    if (targetMember && !memberInteract(guild.members.me, targetMember)) return "BOT_PERM";
+
+    try {
+      switch (act) {
+        case "BAN":
+          await notifyTarget(user, { guild, action: "ban", reason });
+          await guild.bans.create(user.id, { days: 0, reason });
+          break;
+
+        case "TEMPBAN": {
+          const ms = duration && duration > 0 ? duration : 24 * 60 * 60 * 1000;
+          await notifyTarget(user, { guild, action: "tempban", reason, duration: ms });
+          await guild.bans.create(user.id, { days: 0, reason });
+          await addTempBan(guild.id, user.id, issuer.id, reason, new Date(Date.now() + ms));
+          break;
+        }
+
+        case "UNBAN":
+          await guild.bans.remove(user.id, reason);
+          await removeTempBan(guild.id, user.id);
+          await notifyTarget(user, { guild, action: "unban", reason });
+          break;
+
+        case "KICK":
+          if (!targetMember) return "NOT_MEMBER";
+          await notifyTarget(user, { guild, action: "kick", reason });
+          await targetMember.kick(reason);
+          break;
+
+        case "TIMEOUT": {
+          if (!targetMember) return "NOT_MEMBER";
+          const ms = Math.min(duration && duration > 0 ? duration : DEFAULT_TIMEOUT_HOURS * 60 * 60 * 1000, MAX_TIMEOUT_MS);
+          await notifyTarget(user, { guild, action: "timeout", reason, duration: ms });
+          await targetMember.timeout(ms, reason);
+          break;
+        }
+
+        case "UNTIMEOUT":
+          if (!targetMember) return "NOT_MEMBER";
+          await targetMember.timeout(null, reason);
+          await notifyTarget(user, { guild, action: "untimeout", reason });
+          break;
+
+        default:
+          return "INVALID_ACTION";
+      }
+
+      return await logModeration(issuer, user, reason, act);
+    } catch (ex) {
+      error("punish", ex);
+      return null;
+    }
+  }
+
+  /**
+   * Apply the warn escalation configured for the current warning count
+   * @param {import('discord.js').Guild} guild
+   * @param {import('discord.js').GuildMember} member
+   * @param {number} count
+   */
+  static async escalateWarns(guild, member, count) {
+    if (!guild || !member || !count) return null;
+
+    let settings;
+    try {
+      settings = await getSettings(guild);
+    } catch {
+      return null;
+    }
+
+    const rules = settings.warn_escalation?.length ? settings.warn_escalation : DEFAULT_ESCALATION;
+    const rule = rules.find((entry) => Number(entry.limit) === Number(count));
+    if (!rule) return null;
+
+    const duration = rule.action === "TIMEOUT" ? parseDuration(rule.duration || "1h") || 60 * 60 * 1000 : null;
+    const result = await ModUtils.punish(guild, member.user ?? member, rule.action, {
+      duration,
+      reason: `Automatic: reached ${count} warnings`,
+      moderator: guild.members.me,
+    });
+
+    if (!result || typeof result === "string") return null;
+    return `${rule.action}${duration ? ` ${formatDuration(duration)}` : ""} (reached ${count} warnings)`;
   }
 
   /**

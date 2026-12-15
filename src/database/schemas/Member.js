@@ -19,6 +19,15 @@ const Schema = new mongoose.Schema(
       reason: String,
       since: Date,
     },
+    afk_pings: [
+      {
+        _id: false,
+        author_id: String,
+        channel_id: String,
+        message_id: String,
+        created_at: Date,
+      },
+    ],
     invite_data: {
       inviter: String,
       code: String,
