@@ -1,6 +1,6 @@
 const { ApplicationCommandOptionType } = require("discord.js");
 const { punish } = require("@helpers/ModUtils");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const { parseDuration, formatDuration } = require("@helpers/duration");
 
 /**
@@ -79,5 +79,10 @@ async function tempban(guild, moderator, target, duration, reason) {
   if (result === "BOT_PERM") return `I do not have permission to ban ${target.username}`;
   if (!result || typeof result === "string") return `Failed to temporarily ban ${target.username}`;
 
-  return `${getModResponse("tempban", target.username)}\n> DURATION: **${formatDuration(duration)}**`;
+  return getModResponseEmbed("tempban", {
+    target: target.username,
+    moderator: moderator?.user?.tag || moderator?.tag,
+    reason,
+    extras: [{ name: "DURATION", value: formatDuration(duration) }],
+  });
 }

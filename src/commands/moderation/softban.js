@@ -1,5 +1,5 @@
 const { softbanTarget } = require("@helpers/ModUtils");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -54,7 +54,8 @@ module.exports = {
 
 async function softban(issuer, target, reason) {
   const response = await softbanTarget(issuer, target, reason);
-  if (typeof response === "boolean") return getModResponse("softban", target.user.username);
+  if (typeof response === "boolean")
+    return getModResponseEmbed("softban", { target: target.user.username, moderator: issuer.user.tag, reason });
   if (response === "BOT_PERM") return `I do not have permission to softban ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to softban ${target.user.username}`;
   else return `Failed to softban ${target.user.username}`;

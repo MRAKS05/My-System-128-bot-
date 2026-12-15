@@ -1,5 +1,5 @@
 const { warnTarget } = require("@helpers/ModUtils");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -53,7 +53,8 @@ module.exports = {
 
 async function warn(issuer, target, reason) {
   const response = await warnTarget(issuer, target, reason);
-  if (typeof response === "boolean") return getModResponse("warn", target.user.username);
+  if (typeof response === "boolean")
+    return getModResponseEmbed("warn", { target: target.user.username, moderator: issuer.user.tag, reason });
   if (response === "BOT_PERM") return `I do not have permission to warn ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to warn ${target.user.username}`;
   else return `Failed to warn ${target.user.username}`;

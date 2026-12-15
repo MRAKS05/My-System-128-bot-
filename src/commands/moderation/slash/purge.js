@@ -26,7 +26,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "amount",
@@ -46,7 +46,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "amount",
@@ -66,7 +66,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "amount",
@@ -86,7 +86,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "amount",
@@ -106,7 +106,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "token",
@@ -132,7 +132,7 @@ module.exports = {
             description: "channel from which messages must be cleaned",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText],
-            required: true,
+            required: false,
           },
           {
             name: "user",
@@ -155,10 +155,12 @@ module.exports = {
     const { options, member } = interaction;
 
     const sub = options.getSubcommand();
-    const channel = options.getChannel("channel");
+    const channel = options.getChannel("channel") || interaction.channel;
     const amount = options.getInteger("amount") || 99;
 
-    if (amount > 100) return interaction.followUp("The max amount of messages that I can delete is 99");
+    if (!channel || !channel.isTextBased?.()) return interaction.followUp("Provide a valid text channel.");
+    if (amount < 1) return interaction.followUp("Provide a valid amount between 1 and 99.");
+    if (amount > 99) return interaction.followUp("The max amount of messages that I can delete is 99");
 
     let response;
     switch (sub) {

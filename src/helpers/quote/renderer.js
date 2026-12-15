@@ -272,18 +272,24 @@ async function renderQuote(source, prefs, emojis = new Map()) {
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, W, H);
 
-  const avatarSize = wide ? 340 : 200;
-  const avatarX = wide ? 300 : W / 2;
-  const avatarY = wide ? 315 : 210;
-  const avatar = await buildAvatar(source.avatarBuffer || null, avatarSize, prefs.avatar, wide ? "right" : "down");
+  if (wide) {
+    // full-height avatar on the left, fading into the background (Rusty style)
+    const avatar = await buildAvatar(source.avatarBuffer || null, H, prefs.avatar, "right");
+    ctx.drawImage(avatar, 0, 0);
+  } else {
+    const avatarSize = 200;
+    const avatarX = W / 2;
+    const avatarY = 210;
+    const avatar = await buildAvatar(source.avatarBuffer || null, avatarSize, prefs.avatar, "down");
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(avatarX, avatarY, avatarSize / 2, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-  ctx.drawImage(avatar, avatarX - avatarSize / 2, avatarY - avatarSize / 2);
-  ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(avatarX, avatarY, avatarSize / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(avatar, avatarX - avatarSize / 2, avatarY - avatarSize / 2);
+    ctx.restore();
+  }
 
   let segments = Array.isArray(source.content) ? source.content : parseSegments(source.content || "");
 
@@ -308,11 +314,11 @@ async function renderQuote(source, prefs, emojis = new Map()) {
   const maxTextHeight = area.bottom - area.top - authorHeight;
   const maxWidth = area.right - area.left;
 
-  let size = 14;
+  let size = 18;
   let lines = [];
   let lineHeight = 24;
 
-  for (let candidate = 46; candidate >= 14; candidate -= 2) {
+  for (let candidate = 64; candidate >= 18; candidate -= 2) {
     ctx.font = `${candidate}px ${face}`;
     const wrapped = wrapChunks(ctx, toChunks(segments), candidate, maxWidth);
     const height = Math.round(candidate * 1.3);

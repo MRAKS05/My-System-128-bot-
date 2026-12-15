@@ -1,5 +1,5 @@
 const { ApplicationCommandOptionType } = require("discord.js");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 
 /**
  * @type {import("@structures/Command")}
@@ -72,7 +72,7 @@ module.exports = {
     const role = resolveRole(message.guild, query);
     if (!role) return message.safeReply(`No role found matching \`${query}\``);
 
-    const response = await changeRole(message.guild, target, role, sub === "add");
+    const response = await changeRole(message.guild, target, role, sub === "add", message.author.tag);
     await message.safeReply(response);
   },
 
@@ -84,7 +84,7 @@ module.exports = {
     const target = await interaction.guild.members.fetch(user.id).catch(() => null);
     if (!target) return interaction.followUp(`No member found matching ${user.username}`);
 
-    const response = await changeRole(interaction.guild, target, role, sub === "add");
+    const response = await changeRole(interaction.guild, target, role, sub === "add", interaction.user.tag);
     await interaction.followUp(response);
   },
 };
@@ -94,8 +94,9 @@ module.exports = {
  * @param {import('discord.js').GuildMember} target
  * @param {import('discord.js').Role} role
  * @param {boolean} add
+ * @param {string} [moderator]
  */
-async function changeRole(guild, target, role, add) {
+async function changeRole(guild, target, role, add, moderator) {
   if (!role) return "`SYSTEM 128 // ROLE FAULT` — role not found.";
 
   const me = guild.members.me;
@@ -117,8 +118,12 @@ async function changeRole(guild, target, role, add) {
     return "`SYSTEM 128 // ROLE FAULT` — failed to update the member roles.";
   }
 
-  const message = getModResponse(add ? "roleAdd" : "roleRemove", target.user.username);
-  return `${message}\n> ROLE: **${role.name}**`;
+  return getModResponseEmbed(add ? "roleAdd" : "roleRemove", {
+    target: target.user.username,
+    moderator,
+    reason: `${add ? "Granted" : "Revoked"} role ${role.name}`,
+    extras: [{ name: "ROLE", value: role.name }],
+  });
 }
 
 /**

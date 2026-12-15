@@ -1,5 +1,5 @@
 const { unTimeoutTarget } = require("@helpers/ModUtils");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -55,7 +55,8 @@ module.exports = {
 
 async function untimeout(issuer, target, reason) {
   const response = await unTimeoutTarget(issuer, target, reason);
-  if (typeof response === "boolean") return getModResponse("untimeout", target.user.username);
+  if (typeof response === "boolean")
+    return getModResponseEmbed("untimeout", { target: target.user.username, moderator: issuer.user.tag, reason });
   if (response === "BOT_PERM") return `I do not have permission to remove timeout of ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to remove timeout of ${target.user.username}`;
   else if (response === "NO_TIMEOUT") return `${target.user.username} is not timed out!`;

@@ -1,4 +1,5 @@
 const { canModerate, logModeration } = require("@helpers/ModUtils");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -109,7 +110,15 @@ async function nickname({ member, guild }, target, name) {
       before: oldName,
       after: name || target.user.username,
     });
-    return `Successfully ${name ? "changed" : "reset"} nickname of ${target.user.username}`;
+    return getModResponseEmbed("nick", {
+      target: target.user.username,
+      moderator: member.user.tag,
+      reason: name ? `Nickname changed to ${name}` : "Nickname reset",
+      extras: [
+        { name: "BEFORE", value: oldName },
+        { name: "AFTER", value: name || target.user.username },
+      ],
+    });
   } catch (ex) {
     return `Failed to ${name ? "change" : "reset"} nickname for ${target.displayName}. Did you provide a valid name?`;
   }

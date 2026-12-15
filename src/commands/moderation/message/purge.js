@@ -16,13 +16,17 @@ module.exports = {
   },
 
   async messageRun(message, args) {
-    const amount = args[0];
+    const parsed = Number.parseInt(args[0], 10);
 
-    if (isNaN(amount)) return message.safeReply("Numbers are only allowed");
-    if (parseInt(amount) > 99) return message.safeReply("The max amount of messages that I can delete is 99");
+    if (!Number.isInteger(parsed) || Number.isNaN(Number(args[0]))) {
+      return message.safeReply("Numbers are only allowed");
+    }
+    if (parsed < 1) return message.safeReply("Provide a valid amount between 1 and 99.");
+    if (parsed > 99) return message.safeReply("The max amount of messages that I can delete is 99");
 
     const { channel } = message;
-    const response = await purgeMessages(message.member, channel, "ALL", amount + 1);
+    // include the command message itself in the cleanup
+    const response = await purgeMessages(message.member, channel, "ALL", parsed + 1);
 
     if (typeof response === "number") {
       return channel.safeSend(`Successfully deleted ${response} messages`, 5);

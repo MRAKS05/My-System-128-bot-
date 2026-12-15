@@ -1,5 +1,5 @@
 const { unBanTarget } = require("@helpers/ModUtils");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 const {
   ActionRowBuilder,
   StringSelectMenuBuilder,
@@ -119,7 +119,10 @@ async function waitForBan(issuer, reason, sent) {
 
     const status = await unBanTarget(issuer, user, reason);
     if (typeof status === "boolean") {
-      return sent.edit({ content: getModResponse("unban", user.username), components: [] });
+      return sent.edit({
+        ...getModResponseEmbed("unban", { target: user.username, moderator: issuer.user.tag, reason }),
+        components: [],
+      });
     } else {
       return sent.edit({
         content: `SYSTEM 128 // UNBAN FAILED — ${user.username} could not be restored.`,

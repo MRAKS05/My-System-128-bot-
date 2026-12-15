@@ -1,6 +1,6 @@
 const { ApplicationCommandOptionType } = require("discord.js");
 const { lockdownGuild, liftLockdown } = require("@helpers/Lockdown");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 
 /**
  * @type {import("@structures/Command")}
@@ -54,10 +54,20 @@ async function applyLockdown(guild, by, enable, settings) {
   if (enable) {
     const changed = await lockdownGuild(guild, { channelIds: settings.lockdown_channels, by });
     if (!changed) return "`SYSTEM 128 // LOCKDOWN` — no channels required locking.";
-    return getModResponse("lockdown", String(changed));
+    return getModResponseEmbed("lockdown", {
+      target: String(changed),
+      moderator: by,
+      reason: "Manual lockdown",
+      extras: [{ name: "CHANNELS LOCKED", value: String(changed) }],
+    });
   }
 
   const changed = await liftLockdown(guild, settings.lockdown_channels, by);
   if (!changed) return "`SYSTEM 128 // LOCKDOWN LIFTED` — no locked channels found.";
-  return getModResponse("unlock", String(changed));
+  return getModResponseEmbed("unlock", {
+    target: String(changed),
+    moderator: by,
+    reason: "Manual unlock",
+    extras: [{ name: "CHANNELS REOPENED", value: String(changed) }],
+  });
 }

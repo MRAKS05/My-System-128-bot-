@@ -1,7 +1,7 @@
 const { ApplicationCommandOptionType } = require("discord.js");
 const { getWarningLogs, removeWarningLog } = require("@schemas/ModLog");
 const { getMember } = require("@schemas/Member");
-const { getModResponse } = require("@helpers/ModResponses");
+const { getModResponseEmbed } = require("@helpers/ModResponses");
 
 /**
  * @type {import("@structures/Command")}
@@ -44,7 +44,7 @@ module.exports = {
       return message.safeReply("Provide a valid warning number.");
     }
 
-    const response = await unwarn(message.guild.id, target, number);
+    const response = await unwarn(message.guild.id, target, number, message.author.tag);
     await message.safeReply(response);
   },
 
@@ -54,7 +54,7 @@ module.exports = {
     if (!target) return interaction.followUp(`No member found matching ${user.username}`);
 
     const number = interaction.options.getInteger("number");
-    const response = await unwarn(interaction.guild.id, target, number);
+    const response = await unwarn(interaction.guild.id, target, number, interaction.user.tag);
     await interaction.followUp(response);
   },
 };
@@ -63,8 +63,9 @@ module.exports = {
  * @param {string} guildId
  * @param {import('discord.js').GuildMember} target
  * @param {number|null} number
+ * @param {string} [moderator]
  */
-async function unwarn(guildId, target, number) {
+async function unwarn(guildId, target, number, moderator) {
   const warnings = (await getWarningLogs(guildId, target.id)).sort(
     (a, b) => new Date(a.created_at) - new Date(b.created_at)
   );
@@ -83,5 +84,10 @@ async function unwarn(guildId, target, number) {
   memberDb.warnings = Math.max(0, memberDb.warnings - 1);
   await memberDb.save();
 
-  return `${getModResponse("unwarn", target.user.username)}\n> REMAINING: **${warnings.length - 1}**`;
+  return getModResponseEmbed("unwarn", {
+    target: target.user.username,
+    moderator,
+    reason: warning.reason || "No reason provided",
+    extras: [{ name: "REMAINING", value: String(warnings.length - 1) }],
+  });
 }

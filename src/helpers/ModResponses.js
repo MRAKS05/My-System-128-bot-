@@ -117,6 +117,12 @@ const SUCCESS_MESSAGES = {
     "// UNWARN EXECUTED // {target} lost one warning.",
     "SYSTEM NOTICE: one warning removed from {target}.",
   ],
+  nick: [
+    "`SYSTEM 128 // NICKNAME UPDATED` — {target}'s identifier changed.",
+    "TARGET {target} renamed. Registry updated.",
+    "// NICK EXECUTED // {target} has a new display name.",
+    "SYSTEM NOTICE: nickname updated for {target}.",
+  ],
   mpreg: [
     "`SYSTEM 128 // ANOMALY` — {target} is expecting. Science has no explanation.",
     "TARGET {target} is eating for two now.",
@@ -188,6 +194,7 @@ const STATUS_LABELS = {
   roleAdd: "ROLE GRANTED",
   roleRemove: "ROLE REVOKED",
   unwarn: "WARNING REMOVED",
+  nick: "NICKNAME UPDATED",
 };
 
 /**
@@ -201,6 +208,64 @@ function getModResponse(action, targetName, channelName) {
   if (!list || !list.length) return `${targetName} has been ${action}.`;
   const template = list[Math.floor(Math.random() * list.length)];
   return template.replace(/\{target\}/g, () => targetName).replace(/\{channel\}/g, () => channelName ?? "");
+}
+
+const POSITIVE_ACTIONS = new Set(["unban", "untimeout", "vunmute", "undeafen", "unlock", "roleAdd", "nick"]);
+const WARNING_ACTIONS = new Set([
+  "warn",
+  "unwarn",
+  "timeout",
+  "tempban",
+  "lockdown",
+  "roleRemove",
+  "vmute",
+  "deafen",
+  "disconnect",
+  "move",
+]);
+
+/**
+ * Build an embed payload for an executed moderation action
+ * @param {string} action
+ * @param {Object} [details]
+ * @param {string} [details.target]
+ * @param {string} [details.moderator]
+ * @param {string} [details.reason]
+ * @param {string} [details.channel]
+ * @param {Array<{name:string,value:string,inline?:boolean}>} [details.extras]
+ */
+function getModResponseEmbed(action, details = {}) {
+  const { target, moderator, reason, channel, extras = [] } = details;
+  const comment = getModResponse(action, target ?? "target", channel);
+  const color = POSITIVE_ACTIONS.has(action)
+    ? EMBED_COLORS.SUCCESS
+    : WARNING_ACTIONS.has(action)
+      ? EMBED_COLORS.WARNING
+      : EMBED_COLORS.ERROR;
+
+  const fields = [
+    { name: "ACTION", value: STATUS_LABELS[action] || String(action).toUpperCase(), inline: true },
+  ];
+  if (target) fields.push({ name: "TARGET", value: String(target).slice(0, 1024), inline: true });
+  if (moderator) fields.push({ name: "MODERATOR", value: String(moderator).slice(0, 1024), inline: true });
+  fields.push({ name: "REASON", value: String(reason || "No reason provided").slice(0, 1024) });
+  for (const extra of extras) {
+    if (!extra?.name || extra?.value === undefined) continue;
+    fields.push({
+      name: extra.name,
+      value: String(extra.value).slice(0, 1024),
+      inline: extra.inline ?? true,
+    });
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setTitle(comment.slice(0, 256))
+    .addFields(fields)
+    .setFooter({ text: `SYSTEM 128 // ${STATUS_LABELS[action] || String(action).toUpperCase()}` })
+    .setTimestamp();
+
+  return { embeds: [embed] };
 }
 
 /**
@@ -278,6 +343,7 @@ async function notifyTarget(target, { guild, action, reason, duration }) {
 
 module.exports = {
   getModResponse,
+  getModResponseEmbed,
   notifyTarget,
   createInvite,
 };
