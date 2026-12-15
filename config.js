@@ -82,7 +82,6 @@ module.exports = {
 
   IMAGE: {
     ENABLED: false,
-    BASE_API: "https://strangeapi.hostz.me/api",
   },
 
   INVITE: {
