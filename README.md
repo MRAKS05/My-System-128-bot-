@@ -42,7 +42,7 @@ After changing commands, restart the bot so slash commands re-register to the gu
 - **Giveaways:** role-restricted, customizable giveaways.
 - **Economy:** bank, daily, beg, gamble and transfers.
 - **Music (optional):** Lavalink-based playback with filters (needs a Lavalink node).
-- **Image Manipulation (optional):** local avatar images (`mpreg`, `jail`, `wanted`, `rip`) rendered with canvas — no API key needed.
+- **Image Manipulation (optional):** local avatar images (`mpreg`, `jail`, `wanted`, `rip`) rendered with canvas — no API key needed. Rank cards still use the external image API.
 - **Dashboard (optional):** web panel for per-guild settings (needs Mongo, secrets and express).
 
 > Music, image, dashboard and other plugins are off by default. Enable only the ones you want in `config.js`.
