@@ -12,7 +12,20 @@ const {
 } = require("@helpers/TempVoiceConfig");
 
 const OWNER_LEAVE_MODES = ["TRANSFER", "CLAIM", "DELETE"];
-const DEFAULT_KEYS = ["name", "limit", "bitrate", "region", "empty-delay", "max-rooms", "owner-leave"];
+const DEFAULT_KEYS = [
+  "name",
+  "limit",
+  "bitrate",
+  "region",
+  "empty-delay",
+  "max-rooms",
+  "owner-leave",
+  "deny-timeout",
+  "deny-muted",
+];
+const ACCESS_TYPES = ["creator", "manager", "blocked"];
+const TOGGLE_ON = ["on", "true", "yes", "enable", "enabled"];
+const TOGGLE_OFF = ["off", "false", "no", "disable", "disabled"];
 
 /**
  * @type {import("@structures/Command")}
@@ -33,8 +46,8 @@ module.exports = {
         description: "create or update a join-to-create hub",
       },
       {
-        trigger: "access <#voice-channel> <creator|manager> <add|remove|clear> [role]",
-        description: "control which roles can create or manage temporary rooms",
+        trigger: "access <#voice-channel> <creator|manager|blocked> <add|remove|clear> [role]",
+        description: "control which roles can create or manage temporary rooms, or are blocked from creating them",
       },
       {
         trigger: "defaults <#voice-channel> <name|limit|bitrate|region|empty-delay|max-rooms|owner-leave> <value>",
@@ -214,6 +227,60 @@ module.exports = {
         ],
       },
       {
+        name: "access-blocked-add",
+        description: "block a role from creating temporary rooms",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "hub",
+            description: "the join-to-create voice channel",
+            type: ApplicationCommandOptionType.Channel,
+            required: true,
+            channelTypes: [ChannelType.GuildVoice],
+          },
+          {
+            name: "role",
+            description: "the role to block",
+            type: ApplicationCommandOptionType.Role,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "access-blocked-remove",
+        description: "remove a role from the blocked list",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "hub",
+            description: "the join-to-create voice channel",
+            type: ApplicationCommandOptionType.Channel,
+            required: true,
+            channelTypes: [ChannelType.GuildVoice],
+          },
+          {
+            name: "role",
+            description: "the role to unblock",
+            type: ApplicationCommandOptionType.Role,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "access-blocked-clear",
+        description: "clear every blocked role",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "hub",
+            description: "the join-to-create voice channel",
+            type: ApplicationCommandOptionType.Channel,
+            required: true,
+            channelTypes: [ChannelType.GuildVoice],
+          },
+        ],
+      },
+      {
         name: "defaults-name",
         description: "set the default room name template",
         type: ApplicationCommandOptionType.Subcommand,
@@ -359,6 +426,54 @@ module.exports = {
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: OWNER_LEAVE_MODES.map((mode) => ({ name: mode.toLowerCase(), value: mode })),
+          },
+        ],
+      },
+      {
+        name: "defaults-deny-timeout",
+        description: "disconnect timed-out members from the hub",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "hub",
+            description: "the join-to-create voice channel",
+            type: ApplicationCommandOptionType.Channel,
+            required: true,
+            channelTypes: [ChannelType.GuildVoice],
+          },
+          {
+            name: "value",
+            description: "on or off",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: [
+              { name: "on", value: "on" },
+              { name: "off", value: "off" },
+            ],
+          },
+        ],
+      },
+      {
+        name: "defaults-deny-muted",
+        description: "disconnect server-muted members from the hub",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "hub",
+            description: "the join-to-create voice channel",
+            type: ApplicationCommandOptionType.Channel,
+            required: true,
+            channelTypes: [ChannelType.GuildVoice],
+          },
+          {
+            name: "value",
+            description: "on or off",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: [
+              { name: "on", value: "on" },
+              { name: "off", value: "off" },
+            ],
           },
         ],
       },
@@ -566,6 +681,9 @@ function ensureHub(settings, hubChannel) {
       category_id: null,
       creator_roles: [],
       manager_roles: [],
+      blocked_roles: [],
+      deny_timeout: true,
+      deny_muted: true,
       name_template: TEMP_VOICE.DEFAULT_NAME,
       default_limit: TEMP_VOICE.DEFAULT_LIMIT,
       default_bitrate: TEMP_VOICE.DEFAULT_BITRATE,
@@ -623,6 +741,8 @@ function hubSummary(hub, guild) {
     `> CATEGORY: ${category}`,
     `> CREATORS: ${formatRoles(hub.creator_roles, guild)}`,
     `> MANAGERS: ${formatRoles(hub.manager_roles, guild)}`,
+    `> BLOCKED: ${formatRoles(hub.blocked_roles, guild, "None")}`,
+    `> DENY: timeout ${hub.deny_timeout === false ? "off" : "on"} • server mute ${hub.deny_muted === false ? "off" : "on"}`,
     `> NAME: \`${hub.name_template}\``,
     `> DEFAULTS: limit ${hub.default_limit} • ${Math.round((hub.default_bitrate || 64000) / 1000)} kbps • ${hub.default_region}`,
     `> CLEANUP: ${getEmptyDelay(hub.empty_delay)}s after empty • max ${hub.max_rooms} room(s)`,
@@ -640,22 +760,21 @@ async function modifyAccess(settings, guild, args) {
   if (!hubChannel) return "Provide a valid voice channel for the hub.";
   const type = (args[1] || "").toLowerCase();
   const action = (args[2] || "").toLowerCase();
-  if (!["creator", "manager"].includes(type) || !["add", "remove", "clear"].includes(action)) {
-    return "Use `access <#hub> <creator|manager> <add|remove|clear> [role]`.";
+  if (!ACCESS_TYPES.includes(type) || !["add", "remove", "clear"].includes(action)) {
+    return "Use `access <#hub> <creator|manager|blocked> <add|remove|clear> [role]`.";
   }
 
   const hub = findHub(settings, hubChannel.id);
   if (!hub) return "That channel is not configured as a temporary voice hub.";
 
-  const field = type === "creator" ? "creator_roles" : "manager_roles";
+  const field = type === "creator" ? "creator_roles" : type === "manager" ? "manager_roles" : "blocked_roles";
   if (!Array.isArray(hub[field])) hub[field] = [];
 
   if (action === "clear") {
     hub[field] = [];
     await saveSettings(settings);
-    return type === "creator"
-      ? "Creator role restriction cleared. Everyone can create rooms."
-      : "Manager role list cleared.";
+    if (type === "creator") return "Creator role restriction cleared. Everyone can create rooms.";
+    return type === "manager" ? "Manager role list cleared." : "Blocked role list cleared.";
   }
 
   const role = resolveRole(guild, args[3]);
@@ -717,10 +836,25 @@ async function setDefault(settings, guild, args) {
     const mode = value.toUpperCase();
     if (!OWNER_LEAVE_MODES.includes(mode)) return "Owner leave must be `transfer`, `claim` or `delete`.";
     hub.owner_leave = mode;
+  } else if (key === "deny-timeout" || key === "deny-muted") {
+    const toggle = parseToggle(value);
+    if (toggle === null) return `Use \`${key} on\` or \`${key} off\`.`;
+    hub[key === "deny-timeout" ? "deny_timeout" : "deny_muted"] = toggle;
   }
 
   await saveSettings(settings);
   return `Default **${key}** updated for ${formatChannel(hubChannel.id, guild)}.`;
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean|null}
+ */
+function parseToggle(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (TOGGLE_ON.includes(normalized)) return true;
+  if (TOGGLE_OFF.includes(normalized)) return false;
+  return null;
 }
 
 /**

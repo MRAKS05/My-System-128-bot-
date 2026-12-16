@@ -29,6 +29,8 @@ const panelRefreshTimers = new Map();
 const creatingUsers = new Set();
 const createCooldown = new Map();
 const CREATE_COOLDOWN_MS = 5000;
+const denialNoticeCooldown = new Map();
+const DENIAL_NOTICE_COOLDOWN_MS = 10000;
 
 const REGION_OPTIONS = [
   "auto",
@@ -231,6 +233,50 @@ async function setOwner(room, channel, newOwnerId) {
 }
 
 /**
+ * Reason a member may not create a temporary room through a hub
+ * @param {import("discord.js").GuildMember} member
+ * @param {object} hub
+ * @returns {string|null}
+ */
+function getCreateDenial(member, hub) {
+  const blockedRoles = Array.isArray(hub.blocked_roles) ? hub.blocked_roles : [];
+  if (blockedRoles.some((roleId) => member.roles.cache.has(roleId))) {
+    return "You are not allowed to create temporary voice rooms here.";
+  }
+
+  if (hub.deny_timeout !== false && member.communicationDisabledUntilTimestamp > Date.now()) {
+    return "You cannot create a temporary voice room while timed out.";
+  }
+
+  if (hub.deny_muted !== false && member.voice?.serverMute) {
+    return "You cannot create a temporary voice room while server muted.";
+  }
+
+  const creatorRoles = Array.isArray(hub.creator_roles) ? hub.creator_roles : [];
+  if (creatorRoles.length > 0 && !creatorRoles.some((roleId) => member.roles.cache.has(roleId))) {
+    return "You need an allowed creator role to use this join-to-create channel.";
+  }
+
+  return null;
+}
+
+/**
+ * Disconnect a member from the hub and optionally notify the hub text chat
+ * @param {import("discord.js").GuildMember} member
+ * @param {import("discord.js").VoiceChannel} hubChannel
+ * @param {string} reason
+ */
+async function denyHubAccess(member, hubChannel, reason) {
+  const key = `${member.guild.id}:${member.id}`;
+  const now = Date.now();
+  const canNotify = (denialNoticeCooldown.get(key) || 0) <= now;
+  if (canNotify) denialNoticeCooldown.set(key, now + DENIAL_NOTICE_COOLDOWN_MS);
+
+  await member.voice.disconnect(reason).catch(() => {});
+  if (canNotify) await hubChannel.safeSend(reason, 8).catch(() => {});
+}
+
+/**
  * @param {import("discord.js").VoiceState} newState
  * @param {object} hub
  * @param {object} settings
@@ -242,20 +288,16 @@ async function handleHubJoin(newState, hub, settings) {
 
   const guild = newState.guild;
 
-  if (Array.isArray(hub.creator_roles) && hub.creator_roles.length > 0) {
-    const allowed = hub.creator_roles.some((roleId) => member.roles.cache.has(roleId));
-    if (!allowed) {
-      await hubChannel
-        .safeSend("You need an allowed creator role to use this join-to-create channel.", 8)
-        .catch(() => {});
-      return;
-    }
-  }
-
   const me = guild.members.me;
   if (!me || !me.permissions.has(["ManageChannels", "MoveMembers"])) {
     Logger.warn("tempVoice: missing Manage Channels or Move Members permission");
     await hubChannel.safeSend("I need `Manage Channels` and `Move Members` to create rooms.", 8).catch(() => {});
+    return;
+  }
+
+  const denial = getCreateDenial(member, hub);
+  if (denial) {
+    await denyHubAccess(member, hubChannel, denial);
     return;
   }
 

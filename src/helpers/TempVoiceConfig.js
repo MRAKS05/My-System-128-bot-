@@ -5,6 +5,9 @@ const DEFAULT_HUB = {
   category_id: null,
   creator_roles: [],
   manager_roles: [],
+  blocked_roles: [],
+  deny_timeout: true,
+  deny_muted: true,
   name_template: TEMP_VOICE.DEFAULT_NAME,
   default_limit: TEMP_VOICE.DEFAULT_LIMIT,
   default_bitrate: TEMP_VOICE.DEFAULT_BITRATE,
@@ -92,10 +95,11 @@ function formatRoomName(template, member, number = 0) {
 /**
  * @param {string[]} ids
  * @param {import("discord.js").Guild} guild
+ * @param {string} [fallback]
  * @returns {string}
  */
-function formatRoles(ids, guild) {
-  if (!Array.isArray(ids) || ids.length === 0) return "Everyone";
+function formatRoles(ids, guild, fallback = "Everyone") {
+  if (!Array.isArray(ids) || ids.length === 0) return fallback;
   return ids.map((id) => (guild.roles.cache.has(id) ? `<@&${id}>` : `\`${id}\``)).join(", ");
 }
 
@@ -145,6 +149,8 @@ function buildStatusEmbed(guild, hubs) {
         `**Category:** ${category}`,
         `**Creators:** ${formatRoles(hub.creator_roles, guild)}`,
         `**Managers:** ${formatRoles(hub.manager_roles, guild)}`,
+        `**Blocked:** ${formatRoles(hub.blocked_roles, guild, "None")}`,
+        `**Deny timeout:** ${hub.deny_timeout === false ? "off" : "on"} • **Deny server mute:** ${hub.deny_muted === false ? "off" : "on"}`,
         `**Name:** \`${hub.name_template || TEMP_VOICE.DEFAULT_NAME}\``,
         `**Defaults:** limit ${hub.default_limit ?? 0} • ${Math.round((hub.default_bitrate || 64000) / 1000)} kbps • ${hub.default_region || "auto"}`,
         `**Cleanup:** ${getEmptyDelay(hub.empty_delay)}s after empty • max ${hub.max_rooms ?? 1} room(s) per user`,
