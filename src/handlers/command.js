@@ -73,6 +73,11 @@ module.exports = {
 
     // minArgs count
     if (cmd.command.minArgsCount > args.length) {
+      return message.safeReply(ResponseUI.missingArgs());
+    }
+
+    // validate subcommand
+    if (args.length > 0 && !isKnownSubcommand(cmd, args[0])) {
       const usageEmbed = this.getCommandUsage(cmd, prefix, invoke);
       return message.safeReply({ embeds: [usageEmbed] });
     }
@@ -214,6 +219,29 @@ module.exports = {
       .setFooter({ text: "SYSTEM 128 // COMMAND INDEX" });
   },
 };
+
+/**
+ * Check whether the supplied token matches a subcommand trigger of the command
+ * @param {import("@structures/Command")} cmd
+ * @param {string} input
+ */
+function isKnownSubcommand(cmd, input) {
+  const subcommands = cmd.command?.subcommands;
+  if (!Array.isArray(subcommands) || subcommands.length === 0) return true;
+
+  const token = String(input || "").toLowerCase();
+  if (!token) return false;
+
+  for (const sub of subcommands) {
+    const trigger = String(sub?.trigger || "").toLowerCase().trim();
+    if (!trigger) continue;
+    const first = trigger.split(/\s+/)[0];
+    if (first.startsWith("<") || first.startsWith("[") || first.startsWith("{")) return true;
+    if (first.split("|").includes(token)) return true;
+  }
+
+  return false;
+}
 
 /**
  * @param {string} memberId

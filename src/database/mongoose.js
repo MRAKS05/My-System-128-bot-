@@ -26,6 +26,7 @@ module.exports = {
     ReactionRoles: require("./schemas/ReactionRoles").model,
     Tag: require("./schemas/Tag"),
     TempBan: require("./schemas/TempBan"),
+    TempVoice: require("./schemas/TempVoice"),
     ModLog: require("./schemas/ModLog").model,
     TranslateLog: require("./schemas/TranslateLog").model,
     User: require("./schemas/User"),

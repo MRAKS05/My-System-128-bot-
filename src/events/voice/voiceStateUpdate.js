@@ -1,4 +1,5 @@
 const { trackVoiceStats } = require("@handlers/stats");
+const { handleVoiceStateUpdate } = require("@handlers/tempVoice");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -8,6 +9,9 @@ const { trackVoiceStats } = require("@handlers/stats");
 module.exports = async (client, oldState, newState) => {
   // Track voice stats
   trackVoiceStats(oldState, newState);
+
+  // Temporary join-to-create voice rooms
+  await handleVoiceStateUpdate(oldState, newState);
 
   // Erela.js
   if (client.config.MUSIC.ENABLED) {

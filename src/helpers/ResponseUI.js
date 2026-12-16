@@ -1,5 +1,24 @@
 const { timeformat, parsePermissions } = require("@helpers/Utils");
 
+const EMPTY_INPUT_REPLIES = [
+  "You called me and forgot to say what you want. Bold strategy.",
+  "Empty request detected. I am a bot, not a mind reader.",
+  "I was promised arguments. You sent vibes instead.",
+  "That was a whole lot of nothing. Try again with actual input.",
+  "Command received: blank. Truly inspiring.",
+  "Zero arguments. Maximum confidence. Try again.",
+];
+
+const EMPTY_MENTION_REPLIES = [
+  "You pinged me just to hear yourself type? Cute.",
+  "Empty mention detected. I am not a decorative ornament.",
+  "All that effort to mention me and you could not type a command?",
+  "Mention received. Command missing. Try again with words.",
+  "Bold of you to summon me with zero instructions.",
+];
+
+const pick = (items) => items[Math.floor(Math.random() * items.length)];
+
 /**
  * Build a SYSTEM 128 terminal-style response with a fenced block
  * @param {string} title
@@ -101,6 +120,21 @@ function unknownCommandInternal() {
 }
 
 /**
+ * Missing arguments for a command
+ */
+function missingArgs() {
+  return box("MISSING INPUT", [["status", "no arguments provided"]], pick(EMPTY_INPUT_REPLIES));
+}
+
+/**
+ * Empty bot mention or bare prefix invocation
+ * @param {string} prefix
+ */
+function emptyMention(prefix) {
+  return box("EMPTY INVOCATION", [["prefix", prefix]], `${pick(EMPTY_MENTION_REPLIES)} Try \`${prefix}help\`.`);
+}
+
+/**
  * @param {string} prefix
  */
 function prefixInfo(prefix) {
@@ -122,5 +156,7 @@ module.exports = {
   missingBotPermissions,
   commandError,
   unknownCommandInternal,
+  missingArgs,
+  emptyMention,
   prefixInfo,
 };

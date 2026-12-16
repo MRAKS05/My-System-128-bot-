@@ -1,4 +1,4 @@
-const { counterHandler, inviteHandler, presenceHandler } = require("@src/handlers");
+const { counterHandler, inviteHandler, presenceHandler, tempVoiceHandler } = require("@src/handlers");
 const { cacheReactionRoles } = require("@schemas/ReactionRoles");
 const { getSettings } = require("@schemas/Guild");
 const { EmbedBuilder } = require("discord.js");
@@ -57,6 +57,11 @@ module.exports = async (client) => {
   }
 
   setInterval(() => counterHandler.updateCounterChannels(client), 10 * 60 * 1000);
+
+  // Reconcile temporary voice rooms and panels
+  if (client.config.TEMP_VOICE.ENABLED) {
+    await tempVoiceHandler.reconcile(client).catch((ex) => client.logger.error("tempVoice reconcile", ex));
+  }
 
   // Post the online notification
   await sendOnlineNotification(client);

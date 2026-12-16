@@ -113,6 +113,24 @@ const Schema = new mongoose.Schema({
     rejected_channel: String,
     staff_roles: [String],
   },
+  tempvoice: {
+    hubs: [
+      {
+        _id: false,
+        channel_id: String,
+        category_id: String,
+        creator_roles: { type: [String], default: [] },
+        manager_roles: { type: [String], default: [] },
+        name_template: { type: String, default: "{nickname}'s room" },
+        default_limit: { type: Number, default: 0 },
+        default_bitrate: { type: Number, default: 64000 },
+        default_region: { type: String, default: "auto" },
+        empty_delay: { type: Number, default: 10 },
+        max_rooms: { type: Number, default: 1 },
+        owner_leave: { type: String, enum: ["TRANSFER", "CLAIM", "DELETE"], default: "TRANSFER" },
+      },
+    ],
+  },
 });
 
 const Model = mongoose.model("guild", Schema);

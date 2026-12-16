@@ -73,6 +73,30 @@ module.exports = class Utils {
   }
 
   /**
+   * Check if the content is a bot mention or prefix with no command
+   * @param {string} content
+   * @param {string} prefix
+   * @param {string} botId
+   */
+  static isEmptyInvocation(content, prefix, botId) {
+    if (typeof content !== "string") return false;
+    const text = content.trim();
+    if (!text) return false;
+
+    const mention = text.match(/^<@!?(\d+)>/);
+    if (mention) {
+      if (mention[1] !== botId) return false;
+      let rest = text.slice(mention[0].length).trim();
+      if (prefix && rest.toLowerCase().startsWith(prefix.toLowerCase())) {
+        rest = rest.slice(prefix.length).trim();
+      }
+      return rest.length === 0;
+    }
+
+    return Boolean(prefix && text.toLowerCase() === prefix.toLowerCase());
+  }
+
+  /**
    * Checks if a string is a valid Hex color
    * @param {string} text
    */

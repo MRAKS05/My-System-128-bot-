@@ -10,5 +10,6 @@ module.exports = {
   statsHandler: require("./stats"),
   suggestionHandler: require("./suggestion"),
   tempbanHandler: require("./tempban"),
+  tempVoiceHandler: require("./tempVoice"),
   ticketHandler: require("./ticket"),
 };

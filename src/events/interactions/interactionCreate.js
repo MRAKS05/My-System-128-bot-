@@ -5,6 +5,7 @@ const {
   quoteHandler,
   statsHandler,
   suggestionHandler,
+  tempVoiceHandler,
   ticketHandler,
 } = require("@src/handlers");
 const { InteractionType } = require("discord.js");
@@ -25,6 +26,18 @@ module.exports = async (client, interaction) => {
     return interaction
       .reply({ content: "This bot is exclusive to Chilling Domain", ephemeral: true })
       .catch(() => {});
+  }
+
+  // Temporary voice panel controls
+  if (
+    typeof interaction.customId === "string" &&
+    interaction.customId.startsWith("tv:") &&
+    (interaction.isButton() ||
+      interaction.isStringSelectMenu() ||
+      interaction.isUserSelectMenu() ||
+      interaction.isModalSubmit())
+  ) {
+    return tempVoiceHandler.handleInteraction(interaction);
   }
 
   // Slash Commands

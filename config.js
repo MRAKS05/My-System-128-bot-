@@ -143,4 +143,15 @@ module.exports = {
     CREATE_EMBED: "#068ADD",
     CLOSE_EMBED: "#068ADD",
   },
+
+  TEMP_VOICE: {
+    ENABLED: true,
+    PANEL_COLOR: "#068ADD",
+    DEFAULT_NAME: "{nickname}'s room",
+    DEFAULT_LIMIT: 0,
+    DEFAULT_BITRATE: 64000,
+    DEFAULT_REGION: "auto",
+    EMPTY_DELAY: 10,
+    MAX_ROOMS: 1,
+  },
 };

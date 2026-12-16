@@ -3,7 +3,7 @@ const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 const { logMessageCreate } = require("@helpers/LogUtils");
 const { getAfk, clearAfk, afkTimestamp, addPing, drainPings } = require("@helpers/Afk");
-const { parseCommand, isBotMentionOnly } = require("@helpers/Utils");
+const { parseCommand, isEmptyInvocation } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
 const { scheduleChannelAutoDelete } = require("@helpers/ChannelAutoDelete");
 
@@ -37,8 +37,8 @@ module.exports = async (client, message) => {
         isCommand = true;
         await message.safeReply(ResponseUI.commandNotFound(invocation.invoke, settings.prefix));
       }
-    } else if (isBotMentionOnly(message.content, client.user.id)) {
-      await message.channel.safeSend(ResponseUI.prefixInfo(settings.prefix));
+    } else if (isEmptyInvocation(message.content, settings.prefix, client.user.id)) {
+      await message.channel.safeSend(ResponseUI.emptyMention(settings.prefix));
     }
   }
 
