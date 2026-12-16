@@ -1,3 +1,4 @@
+const { MessageFlags } = require("discord.js");
 const ResponseUI = require("@helpers/ResponseUI");
 
 const cooldownCache = new Map();
@@ -14,7 +15,7 @@ module.exports = {
       if (remaining > 0) {
         return interaction.reply({
           content: ResponseUI.cooldown(remaining),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
       }
     }
@@ -24,13 +25,13 @@ module.exports = {
       if (!interaction.member.permissions.has(context.userPermissions)) {
         return interaction.reply({
           content: ResponseUI.missingUserPermissions(context.userPermissions),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
       }
     }
 
     try {
-      await interaction.deferReply({ ephemeral: context.ephemeral });
+      await interaction.deferReply(context.ephemeral ? { flags: MessageFlags.Ephemeral } : {});
       await context.run(interaction);
     } catch (ex) {
       interaction.followUp(ResponseUI.commandError());

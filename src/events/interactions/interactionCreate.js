@@ -8,7 +8,7 @@ const {
   tempVoiceHandler,
   ticketHandler,
 } = require("@src/handlers");
-const { InteractionType } = require("discord.js");
+const { InteractionType, MessageFlags } = require("discord.js");
 const { GUILD_ONLY } = require("@root/config");
 
 /**
@@ -18,13 +18,13 @@ const { GUILD_ONLY } = require("@root/config");
 module.exports = async (client, interaction) => {
   if (!interaction.guild) {
     return interaction
-      .reply({ content: "Command can only be executed in a discord server", ephemeral: true })
+      .reply({ content: "Command can only be executed in a discord server", flags: MessageFlags.Ephemeral })
       .catch(() => {});
   }
 
   if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(interaction.guild.id)) {
     return interaction
-      .reply({ content: "This bot is exclusive to Chilling Domain", ephemeral: true })
+      .reply({ content: "This bot is exclusive to Chilling Domain", flags: MessageFlags.Ephemeral })
       .catch(() => {});
   }
 
@@ -49,7 +49,7 @@ module.exports = async (client, interaction) => {
   else if (interaction.isContextMenuCommand()) {
     const context = client.contextMenus.get(interaction.commandName);
     if (context) await contextHandler.handleContext(interaction, context);
-    else return interaction.reply({ content: "An error has occurred", ephemeral: true }).catch(() => {});
+    else return interaction.reply({ content: "An error has occurred", flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 
   // Buttons

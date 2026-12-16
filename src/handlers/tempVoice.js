@@ -1,5 +1,6 @@
 const {
   ChannelType,
+  MessageFlags,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -564,7 +565,7 @@ async function reconcile(client) {
  */
 function limitOptions() {
   return [
-    { label: "No limit", value: "0", emoji: "∞" },
+    { label: "No limit", value: "0", emoji: "♾️" },
     { label: "2 members", value: "2", emoji: "👥" },
     { label: "3 members", value: "3", emoji: "👥" },
     { label: "5 members", value: "5", emoji: "👥" },
@@ -614,7 +615,7 @@ function safeEphemeral(interaction, content) {
   if (interaction.deferred || interaction.replied) {
     return interaction.editReply({ content, embeds: [], components: [] }).catch(() => {});
   }
-  return interaction.reply({ content, ephemeral: true }).catch(() => {});
+  return interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
 }
 
 /**
@@ -622,7 +623,7 @@ function safeEphemeral(interaction, content) {
  */
 async function ensureDeferred(interaction) {
   if (!interaction.deferred && !interaction.replied) {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   }
 }
 

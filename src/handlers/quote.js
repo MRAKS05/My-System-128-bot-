@@ -1,4 +1,4 @@
-const { ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder } = require("discord.js");
+const { ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 const FixedSizeMap = require("fixedsize-map");
 const { renderSource } = require("@helpers/quote/renderer");
 const { updateArchivedQuote } = require("@helpers/quote/archive");
@@ -92,7 +92,7 @@ module.exports = {
       return interaction
         .reply({
           content: "`SYSTEM 128 // QUOTE` — this quote session is closed or owned by someone else.",
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         })
         .catch(() => {});
     }

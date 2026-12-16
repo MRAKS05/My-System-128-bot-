@@ -1,4 +1,4 @@
-const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
+const { EmbedBuilder, ApplicationCommandOptionType, MessageFlags } = require("discord.js");
 const { PREFIX_COMMANDS, EMBED_COLORS } = require("@root/config");
 const { timeformat } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
@@ -105,7 +105,11 @@ module.exports = {
    */
   handleSlashCommand: async function (interaction) {
     const cmd = interaction.client.slashCommands.get(interaction.commandName);
-    if (!cmd) return interaction.reply({ content: ResponseUI.unknownCommandInternal(), ephemeral: true }).catch(() => {});
+    if (!cmd) {
+      return interaction
+        .reply({ content: ResponseUI.unknownCommandInternal(), flags: MessageFlags.Ephemeral })
+        .catch(() => {});
+    }
 
     // callback validations
     if (cmd.validations) {
@@ -113,7 +117,7 @@ module.exports = {
         if (!validation.callback(interaction)) {
           return interaction.reply({
             content: validation.message,
-            ephemeral: true,
+            flags: MessageFlags.Ephemeral,
           });
         }
       }
@@ -125,7 +129,7 @@ module.exports = {
         if (!(await isModerationRoleBypass(interaction.member, interaction.guild, cmd))) {
           return interaction.reply({
             content: ResponseUI.missingUserPermissions(cmd.userPermissions),
-            ephemeral: true,
+            flags: MessageFlags.Ephemeral,
           });
         }
       }
@@ -136,7 +140,7 @@ module.exports = {
       if (!interaction.guild.members.me.permissions.has(cmd.botPermissions)) {
         return interaction.reply({
           content: ResponseUI.missingBotPermissions(cmd.botPermissions),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
       }
     }
@@ -147,13 +151,13 @@ module.exports = {
       if (remaining > 0) {
         return interaction.reply({
           content: ResponseUI.cooldown(remaining),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
       }
     }
 
     try {
-      await interaction.deferReply({ ephemeral: cmd.slashCommand.ephemeral });
+      await interaction.deferReply(cmd.slashCommand.ephemeral ? { flags: MessageFlags.Ephemeral } : {});
       const settings = await getSettings(interaction.guild);
       await cmd.interactionRun(interaction, { settings });
     } catch (ex) {
