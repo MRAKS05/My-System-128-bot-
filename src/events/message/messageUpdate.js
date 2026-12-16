@@ -15,5 +15,5 @@ module.exports = async (client, oldMessage, newMessage) => {
   if (oldMessage.content != null && oldMessage.content === newMessage.content) return;
 
   const settings = await getSettings(newMessage.guild);
-  await automodHandler.performAutomod(newMessage, settings).catch(() => {});
+  await automodHandler.performAutomod(newMessage, settings, { isEdit: true }).catch(() => {});
 };

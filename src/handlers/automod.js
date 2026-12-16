@@ -6,10 +6,13 @@ const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
+const ThreatLists = require("@helpers/ThreatLists");
+const { splitCommaList } = require("@helpers/AutomodParsing");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
 const floodCache = new Map();
+const automodDeletedMessages = new Set();
 const MESSAGE_SPAM_THRESHOLD = 3000;
 const DUPLICATE_WINDOW = 60 * 1000;
 const FLOOD_MESSAGE_LIMIT = 5;
@@ -40,23 +43,12 @@ setInterval(
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Extract the hostname from a URL
- * @param {string} url
- */
-const hostOf = (url) => {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-};
-
-/**
  * Check if the message needs to be moderated and has required permissions
  * @param {import('discord.js').Message} message
  */
 const shouldModerate = (message, settings) => {
   const { member, guild, channel } = message;
+  if (!member) return false;
 
   // Ignore if bot cannot delete channel messages
   if (!channel.permissionsFor(guild.members.me)?.has("ManageMessages")) return false;
@@ -65,10 +57,21 @@ const shouldModerate = (message, settings) => {
   if (hasModRole(member, settings)) return false;
 
   // Ignore Possible Guild Moderators
-  if (member.permissions.has(["KickMembers", "BanMembers", "ManageGuild"])) return false;
+  if (member.permissions?.has(["KickMembers", "BanMembers", "ManageGuild"])) return false;
 
   // Ignore Possible Channel Moderators
-  if (channel.permissionsFor(message.member)?.has("ManageMessages")) return false;
+  if (channel.permissionsFor(member)?.has("ManageMessages")) return false;
+  return true;
+};
+
+const markAutomodDeleted = (messageId) => {
+  automodDeletedMessages.add(messageId);
+  setTimeout(() => automodDeletedMessages.delete(messageId), 15 * 1000).unref?.();
+};
+
+const consumeAutomodDeleted = (messageId) => {
+  if (!automodDeletedMessages.has(messageId)) return false;
+  automodDeletedMessages.delete(messageId);
   return true;
 };
 
@@ -77,7 +80,7 @@ const shouldModerate = (message, settings) => {
  * @param {import('discord.js').Message} message
  * @param {object} settings
  */
-async function performAutomod(message, settings) {
+async function performAutomod(message, settings, { isEdit = false } = {}) {
   const { automod } = settings;
 
   if ((automod.wh_channels || []).includes(message.channelId)) return;
@@ -98,8 +101,8 @@ async function performAutomod(message, settings) {
   const fields = [];
 
   // Max mentions
-  if (automod.max_mentions > 0 && mentions.members.size > automod.max_mentions) {
-    fields.push({ name: "Mentions", value: `${mentions.members.size}/${automod.max_mentions}`, inline: true });
+  if (automod.max_mentions > 0 && mentions.users.size > automod.max_mentions) {
+    fields.push({ name: "Mentions", value: `${mentions.users.size}/${automod.max_mentions}`, inline: true });
     shouldDelete = true;
     strikesTotal += 1;
   }
@@ -109,6 +112,21 @@ async function performAutomod(message, settings) {
     fields.push({ name: "RoleMentions", value: `${mentions.roles.size}/${automod.max_role_mentions}`, inline: true });
     shouldDelete = true;
     strikesTotal += 1;
+  }
+
+  // Protected roles that must not be mentioned
+  const protectedRoles = automod.protected_roles || [];
+  if (protectedRoles.length && mentions.roles?.size) {
+    const hitRoles = protectedRoles.filter((roleId) => mentions.roles.has(roleId));
+    if (hitRoles.length) {
+      fields.push({
+        name: "Protected Role Mention",
+        value: hitRoles.map((roleId) => `<@&${roleId}>`).join(", ").slice(0, 1024),
+        inline: true,
+      });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
   }
 
   if (automod.anti_massmention > 0) {
@@ -145,8 +163,8 @@ async function performAutomod(message, settings) {
   // Bad words
   if (automod.badwords?.length && content) {
     const text = content.toLowerCase();
-    const hit = automod.badwords
-      .map((word) => (word || "").trim().toLowerCase())
+    const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
+    const hit = words
       .filter(Boolean)
       .find((word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}([^\\p{L}\\p{N}]|$)`, "iu").test(text));
 
@@ -179,7 +197,7 @@ async function performAutomod(message, settings) {
   }
 
   // Duplicate messages
-  if (automod.duplicates && content) {
+  if (automod.duplicates && content && !isEdit) {
     const key = author.id + "|" + guild.id;
     const normalized = content.toLowerCase().trim();
     const previous = duplicateCache.get(key);
@@ -200,22 +218,28 @@ async function performAutomod(message, settings) {
     }
   }
 
-  // Anti links
-  if (automod.anti_links) {
-    const links = content.match(/https?:\/\/[^\s]+/gi) || [];
+  // Anti links (threat lists based on configured sensitivity)
+  if (automod.anti_links && content) {
     const allowedLinks = (automod.allowed_links || [])
       .map((entry) => entry.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0])
       .filter(Boolean);
+    const isAllowedHost = (host) => allowedLinks.some((allowed) => host === allowed || host.endsWith("." + allowed));
 
-    const blocked = links.filter((link) => {
-      const host = hostOf(link);
-      return !host || !allowedLinks.some((allowed) => host === allowed || host.endsWith("." + allowed));
-    });
-
-    if (blocked.length || (links.length === 0 && containsLink(content))) {
-      fields.push({ name: "Links Found", value: "✓", inline: true });
-      shouldDelete = true;
-      strikesTotal += 1;
+    const domains = ThreatLists.extractDomains(content).filter((host) => !isAllowedHost(host));
+    if (domains.length) {
+      const sensitivity = ["low", "medium", "high"].includes(automod.link_sensitivity)
+        ? automod.link_sensitivity
+        : "medium";
+      const malicious = [];
+      for (const domain of domains.slice(0, 10)) {
+        const verdict = await ThreatLists.checkDomain(domain, sensitivity).catch(() => ({ malicious: false }));
+        if (verdict.malicious) malicious.push(`\`${domain}\` (${verdict.reason || verdict.source})`);
+      }
+      if (malicious.length) {
+        fields.push({ name: "Malicious Link", value: malicious.join(", ").slice(0, 1024), inline: true });
+        shouldDelete = true;
+        strikesTotal += 1;
+      }
     }
   }
 
@@ -224,14 +248,16 @@ async function performAutomod(message, settings) {
     let spamDetected = false;
 
     // Flood detection: too many messages in a short window
-    const floodKey = author.id + "|" + message.guildId;
-    const now = Date.now();
-    const recent = (floodCache.get(floodKey) || []).filter((timestamp) => now - timestamp <= FLOOD_WINDOW);
-    recent.push(now);
-    floodCache.set(floodKey, recent);
-    if (recent.length > FLOOD_MESSAGE_LIMIT) {
-      fields.push({ name: "Message Flood", value: `${recent.length}/${FLOOD_MESSAGE_LIMIT} in 3s`, inline: true });
-      spamDetected = true;
+    if (!isEdit) {
+      const floodKey = author.id + "|" + message.guildId;
+      const now = Date.now();
+      const recent = (floodCache.get(floodKey) || []).filter((timestamp) => now - timestamp <= FLOOD_WINDOW);
+      recent.push(now);
+      floodCache.set(floodKey, recent);
+      if (recent.length > FLOOD_MESSAGE_LIMIT) {
+        fields.push({ name: "Message Flood", value: `${recent.length}/${FLOOD_MESSAGE_LIMIT} in 3s`, inline: true });
+        spamDetected = true;
+      }
     }
 
     // Repeated link spammed across multiple channels
@@ -273,6 +299,7 @@ async function performAutomod(message, settings) {
 
   // delete message if deletable
   if (shouldDelete && message.deletable) {
+    markAutomodDeleted(message.id);
     message
       .delete()
       .then(() => channel.safeSend("> Auto-Moderation! Message deleted", 5))
@@ -289,7 +316,7 @@ async function performAutomod(message, settings) {
 
     // log to db
     const reason = fields.map((field) => field.name + ": " + field.value).join("\n");
-    addAutoModLogToDb(targetMember || member, content, reason, strikesTotal).catch(() => {});
+    addAutoModLogToDb(targetMember || { guild, id: author.id }, content, reason, strikesTotal).catch(() => {});
 
     // send automod log
     if (settings.modlog_channel) {
@@ -336,4 +363,5 @@ async function performAutomod(message, settings) {
 
 module.exports = {
   performAutomod,
+  consumeAutomodDeleted,
 };

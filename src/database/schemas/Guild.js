@@ -53,6 +53,8 @@ const Schema = new mongoose.Schema({
     allowed_links: { type: [String], default: [] },
     ignored_roles: { type: [String], default: [] },
     ignored_channels: { type: [String], default: [] },
+    protected_roles: { type: [String], default: [] },
+    link_sensitivity: { type: String, enum: ["low", "medium", "high"], default: "medium" },
     min_account_age_days: { type: Number, default: 0 },
     duplicates: { type: Boolean, default: false },
     caps: { type: Boolean, default: false },

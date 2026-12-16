@@ -6,7 +6,7 @@ const { syncNativeAutomod } = require("@helpers/NativeAutomod");
  */
 module.exports = {
   name: "autodelete",
-  description: "manage the autodelete settings for the server",
+  description: "manage the settings that automatically delete messages",
   category: "AUTOMOD",
   userPermissions: ["ManageGuild"],
   command: {
@@ -114,6 +114,8 @@ module.exports = {
             description: "configuration amount (0 to disable)",
             required: true,
             type: ApplicationCommandOptionType.Integer,
+            minValue: 0,
+            maxValue: 100,
           },
         ],
       },
@@ -126,30 +128,30 @@ module.exports = {
     let response;
 
     if (sub == "attachments") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await antiAttachments(settings, status);
     }
 
     //
     else if (sub === "invites") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await antiInvites(settings, status);
     }
 
     //
     else if (sub == "links") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await antilinks(settings, status);
     }
 
     //
     else if (sub === "maxlines") {
-      const max = args[1];
-      if (isNaN(max) || Number.parseInt(max) < 1) {
-        return message.safeReply("Max Lines must be a valid number greater than 0");
+      const max = Number.parseInt(args[1], 10);
+      if (!Number.isInteger(max) || max < 0) {
+        return message.safeReply("Max Lines must be a valid number (0 or greater)");
       }
       response = await maxLines(settings, max);
     }
@@ -178,7 +180,7 @@ module.exports = {
 };
 
 async function antiAttachments(settings, input) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   settings.automod.anti_attachments = status;
   await settings.save();
   return `Messages ${
@@ -187,7 +189,7 @@ async function antiAttachments(settings, input) {
 }
 
 async function antiInvites(settings, input) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   settings.automod.anti_invites = status;
   await settings.save();
   return `Messages ${
@@ -196,21 +198,23 @@ async function antiInvites(settings, input) {
 }
 
 async function antilinks(settings, input) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   settings.automod.anti_links = status;
   await settings.save();
-  return `Messages ${status ? "with links will now be automatically deleted" : "will not be filtered for links now"}`;
+  return `Messages ${
+    status
+      ? "with links matching the configured threat lists will now be automatically deleted"
+      : "will not be filtered for links now"
+  }`;
 }
 
 async function maxLines(settings, input) {
-  const lines = Number.parseInt(input);
-  if (isNaN(lines)) return "Please enter a valid number input";
+  const lines = Number.parseInt(input, 10);
+  if (!Number.isInteger(lines) || lines < 0) return "Please enter a valid number input (0 or greater)";
 
   settings.automod.max_lines = lines;
   await settings.save();
-  return `${
-    input === 0
-      ? "Maximum line limit is disabled"
-      : `Messages longer than \`${input}\` lines will now be automatically deleted`
-  }`;
+  return lines === 0
+    ? "Maximum line limit is disabled"
+    : `Messages longer than \`${lines}\` lines will now be automatically deleted`;
 }

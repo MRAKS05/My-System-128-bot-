@@ -37,6 +37,8 @@ module.exports = {
             description: "max number of strikes",
             type: ApplicationCommandOptionType.Integer,
             required: true,
+            minValue: 1,
+            maxValue: 1000,
           },
         ],
       },
@@ -108,6 +110,9 @@ module.exports = {
 };
 
 async function setLimit(limit, settings) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    return "Max Warnings must be a valid number between 1 and 1000";
+  }
   settings.max_warn.limit = limit;
   settings.automod.strikes = limit;
   await settings.save();
@@ -117,7 +122,7 @@ async function setLimit(limit, settings) {
 async function setAction(guild, action, settings) {
   if (action === "TIMEOUT") {
     if (!guild.members.me.permissions.has("ModerateMembers")) {
-      return "I do not permission to timeout members";
+      return "I do not have permission to timeout members";
     }
   }
 

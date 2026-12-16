@@ -10,6 +10,7 @@ const {
 } = require("@src/handlers");
 const { InteractionType, MessageFlags } = require("discord.js");
 const { GUILD_ONLY } = require("@root/config");
+const { handleAutomodInteraction } = require("@helpers/AutomodPanel");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -38,6 +39,17 @@ module.exports = async (client, interaction) => {
       interaction.isModalSubmit())
   ) {
     return tempVoiceHandler.handleInteraction(interaction);
+  }
+
+  // Automod status panel controls
+  if (
+    typeof interaction.customId === "string" &&
+    interaction.customId.startsWith("automod:") &&
+    (interaction.isButton() ||
+      interaction.isStringSelectMenu() ||
+      interaction.isModalSubmit())
+  ) {
+    return handleAutomodInteraction(interaction);
   }
 
   // Slash Commands

@@ -1,7 +1,7 @@
-const { EmbedBuilder, ApplicationCommandOptionType, ChannelType } = require("discord.js");
-const { EMBED_COLORS } = require("@root/config.js");
-const { stripIndent } = require("common-tags");
+const { ApplicationCommandOptionType, ChannelType } = require("discord.js");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
+const { buildStatusPayload } = require("@helpers/AutomodPanel");
+const { resolveChannels } = require("@helpers/AutomodParsing");
 
 /**
  * @type {import("@structures/Command")}
@@ -40,12 +40,12 @@ module.exports = {
         description: "list of channels that are whitelisted",
       },
       {
-        trigger: "whitelistadd <channel>",
-        description: "add a channel to the whitelist",
+        trigger: "whitelistadd <channel>, <channel>",
+        description: "add one or more channels to the whitelist (comma-separated)",
       },
       {
-        trigger: "whitelistremove <channel>",
-        description: "remove a channel from the whitelist",
+        trigger: "whitelistremove <channel>, <channel>",
+        description: "remove one or more channels from the whitelist (comma-separated)",
       },
     ],
   },
@@ -65,9 +65,11 @@ module.exports = {
         options: [
           {
             name: "amount",
-            description: "number of strikes (default 5)",
+            description: "number of strikes (1-1000)",
             required: true,
             type: ApplicationCommandOptionType.Integer,
+            minValue: 1,
+            maxValue: 1000,
           },
         ],
       },
@@ -151,29 +153,41 @@ module.exports = {
       },
       {
         name: "whitelistadd",
-        description: "add a channel to the whitelist",
+        description: "add channels to the whitelist",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "channel",
             description: "channel to add",
-            required: true,
+            required: false,
             type: ApplicationCommandOptionType.Channel,
-            channelTypes: [ChannelType.GuildText],
+            channelTypes: [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+          },
+          {
+            name: "channels",
+            description: "more channels: mentions, IDs or names separated by commas",
+            required: false,
+            type: ApplicationCommandOptionType.String,
           },
         ],
       },
       {
         name: "whitelistremove",
-        description: "remove a channel from the whitelist",
+        description: "remove channels from the whitelist",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "channel",
             description: "channel to remove",
-            required: true,
+            required: false,
             type: ApplicationCommandOptionType.Channel,
-            channelTypes: [ChannelType.GuildText],
+            channelTypes: [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+          },
+          {
+            name: "channels",
+            description: "more channels: mentions, IDs or names separated by commas",
+            required: false,
+            type: ApplicationCommandOptionType.String,
           },
         ],
       },
@@ -186,10 +200,10 @@ module.exports = {
 
     let response;
     if (input === "status") {
-      response = await getStatus(settings, message.guild);
+      response = buildStatusPayload(settings, message.guild);
     } else if (input === "strikes") {
-      const strikes = args[1];
-      if (isNaN(strikes) || Number.parseInt(strikes) < 1) {
+      const strikes = Number.parseInt(args[1], 10);
+      if (!Number.isInteger(strikes) || strikes < 1) {
         return message.safeReply("Strikes must be a valid number greater than 0");
       }
       response = await setStrikes(settings, strikes);
@@ -203,7 +217,11 @@ module.exports = {
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await setDebug(settings, status);
     } else if (input === "mentions") {
-      response = await setMentions(settings, Number.parseInt(args[1], 10), Number.parseInt(args[2], 10));
+      response = await setMentions(
+        settings,
+        Number.parseInt(args[1], 10),
+        Number.parseInt(args[2], 10)
+      );
     }
 
     // whitelist
@@ -213,16 +231,16 @@ module.exports = {
 
     // whitelist add
     else if (input === "whitelistadd") {
-      const match = message.guild.findMatchingChannels(args[1]);
-      if (!match.length) return message.safeReply(`No channel found matching ${args[1]}`);
-      response = await whiteListAdd(message.guild, settings, match[0].id);
+      const raw = args.slice(1).join(" ").trim();
+      if (!raw) return message.safeReply("Provide one or more channels, separated by commas.");
+      response = await whiteListAdd(message.guild, settings, raw);
     }
 
     // whitelist remove
     else if (input === "whitelistremove") {
-      const match = message.guild.findMatchingChannels(args[1]);
-      if (!match.length) return message.safeReply(`No channel found matching ${args[1]}`);
-      response = await whiteListRemove(message.guild, settings, match[0].id);
+      const raw = args.slice(1).join(" ").trim();
+      if (!raw) return message.safeReply("Provide one or more channels, separated by commas.");
+      response = await whiteListRemove(message.guild, settings, raw);
     }
 
     //
@@ -236,7 +254,7 @@ module.exports = {
 
     let response;
 
-    if (sub === "status") response = await getStatus(settings, interaction.guild);
+    if (sub === "status") response = buildStatusPayload(settings, interaction.guild);
     else if (sub === "strikes") response = await setStrikes(settings, interaction.options.getInteger("amount"));
     else if (sub === "action")
       response = await setAction(settings, interaction.guild, interaction.options.getString("action"));
@@ -250,64 +268,104 @@ module.exports = {
     } else if (sub === "whitelist") {
       response = getWhitelist(interaction.guild, settings);
     } else if (sub === "whitelistadd") {
-      const channelId = interaction.options.getChannel("channel").id;
-      response = await whiteListAdd(interaction.guild, settings, channelId);
+      response = await whiteListFromInteraction(interaction, settings, true);
     } else if (sub === "whitelistremove") {
-      const channelId = interaction.options.getChannel("channel").id;
-      response = await whiteListRemove(interaction.guild, settings, channelId);
+      response = await whiteListFromInteraction(interaction, settings, false);
     }
 
     await interaction.followUp(response);
   },
 };
 
-async function getStatus(settings, guild) {
-  const { automod } = settings;
-  const logChannel = settings.modlog_channel
-    ? guild.channels.cache.get(settings.modlog_channel)?.toString() || `<#${settings.modlog_channel}> (missing)`
-    : "Not Configured";
-  const warnLimit = settings.max_warn?.limit ?? automod.strikes ?? 10;
-  const warnAction = settings.max_warn?.action || automod.action || "TIMEOUT";
-  const allowedCount = (automod.allowed_links || []).length;
-  const nativePresets = automod.native_presets?.length ? automod.native_presets.join(", ") : "None";
+async function whiteListFromInteraction(interaction, settings, add) {
+  const picked = interaction.options.getChannel("channel");
+  const raw = interaction.options.getString("channels");
+  const channels = [];
+  let missing = [];
 
-  const desc = stripIndent`
-    ❯ **Preset**: ${automod.preset || "None"}
-    ❯ **Max Lines**: ${automod.max_lines || "Off"}
-    ❯ **Max Mentions**: ${automod.max_mentions || "Off"} users / ${automod.max_role_mentions || "Off"} roles
-    ❯ **Anti-Massmention**: ${automod.anti_massmention > 0 ? `${automod.anti_massmention}+ mentions` : "✕"}
-    ❯ **Anti-Attachment**: ${automod.anti_attachments ? "✓" : "✕"}
-    ❯ **Anti-Links**: ${automod.anti_links ? `✓ (${allowedCount} allowed domains)` : "✕"}
-    ❯ **Anti-Invites**: ${automod.anti_invites ? "✓" : "✕"}
-    ❯ **Anti-Spam**: ${automod.anti_spam ? "✓" : "✕"}
-    ❯ **Anti-Ghostping**: ${automod.anti_ghostping ? "✓" : "✕"}
-    ❯ **Duplicates / Caps / Zalgo**: ${automod.duplicates ? "✓" : "✕"} / ${automod.caps ? "✓" : "✕"} / ${automod.zalgo ? "✓" : "✕"}
-  `;
+  if (picked) channels.push(picked);
+  if (raw) {
+    const resolved = resolveChannels(interaction.guild, raw);
+    channels.push(...resolved.found);
+    missing = resolved.missing;
+  }
 
-  const embed = new EmbedBuilder()
-    .setAuthor({ name: "Automod Configuration", iconURL: guild.iconURL() })
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setDescription(desc)
-    .addFields(
-      { name: "Log Channel", value: logChannel, inline: true },
-      { name: "Warning Limit", value: String(warnLimit), inline: true },
-      { name: "Action", value: warnAction, inline: true },
-      { name: "Debug", value: automod.debug ? "✓" : "✕", inline: true },
-      { name: "Min Account Age", value: `${automod.min_account_age_days || 0} day(s)`, inline: true },
-      {
-        name: "Anti-Raid",
-        value: automod.raid?.enabled ? `${automod.raid.joins} joins / ${automod.raid.window}s` : "✕",
-        inline: true,
-      },
-      { name: "Native Presets", value: nativePresets, inline: true },
-      { name: "Ignored Roles/Channels", value: `${(automod.ignored_roles || []).length} / ${(automod.ignored_channels || []).length}`, inline: true }
-    );
+  if (!channels.length) {
+    return missing.length
+      ? `No channels found matching: ${missing.join(", ")}`
+      : "Provide a channel, or a comma-separated list of channels in `channels`.";
+  }
 
-  return { embeds: [embed] };
+  const response = add
+    ? await applyWhitelistAdd(interaction.guild, settings, channels, missing)
+    : await applyWhitelistRemove(interaction.guild, settings, channels, missing);
+  return response;
+}
+
+async function whiteListAdd(guild, settings, raw) {
+  const { found, missing } = resolveChannels(guild, raw);
+  if (!found.length) return `No channels found matching: ${missing.join(", ") || raw}`;
+  return applyWhitelistAdd(guild, settings, found, missing);
+}
+
+async function applyWhitelistAdd(guild, settings, channels, missing = []) {
+  const whitelist = settings.automod.wh_channels || (settings.automod.wh_channels = []);
+  const added = [];
+  const already = [];
+
+  for (const channel of channels) {
+    if (whitelist.includes(channel.id)) already.push(channel.toString());
+    else {
+      whitelist.push(channel.id);
+      added.push(channel.toString());
+    }
+  }
+
+  if (added.length) {
+    await settings.save();
+    await syncNativeAutomod(guild, settings).catch(() => {});
+  }
+
+  const lines = [`Configuration saved! Whitelisted: ${added.join(", ") || "none"}`];
+  if (already.length) lines.push(`Already whitelisted: ${already.join(", ")}`);
+  if (missing?.length) lines.push(`Not found: ${missing.join(", ")}`);
+  return lines.join("\n");
+}
+
+async function whiteListRemove(guild, settings, raw) {
+  const { found, missing } = resolveChannels(guild, raw);
+  if (!found.length) return `No channels found matching: ${missing.join(", ") || raw}`;
+  return applyWhitelistRemove(guild, settings, found, missing);
+}
+
+async function applyWhitelistRemove(guild, settings, channels, missing = []) {
+  const whitelist = settings.automod.wh_channels || [];
+  const removed = [];
+  const absent = [];
+
+  for (const channel of channels) {
+    const index = whitelist.indexOf(channel.id);
+    if (index < 0) absent.push(channel.toString());
+    else {
+      whitelist.splice(index, 1);
+      removed.push(channel.toString());
+    }
+  }
+
+  if (removed.length) {
+    await settings.save();
+    await syncNativeAutomod(guild, settings).catch(() => {});
+  }
+
+  const lines = [`Configuration saved! Removed from whitelist: ${removed.join(", ") || "none"}`];
+  if (absent.length) lines.push(`Not whitelisted: ${absent.join(", ")}`);
+  if (missing?.length) lines.push(`Not found: ${missing.join(", ")}`);
+  return lines.join("\n");
 }
 
 async function setStrikes(settings, strikes) {
   const limit = Number.parseInt(strikes, 10);
+  if (!Number.isInteger(limit) || limit < 1) return "Warning limit must be a valid number greater than 0.";
   settings.max_warn.limit = limit;
   settings.automod.strikes = limit;
   await settings.save();
@@ -317,7 +375,7 @@ async function setStrikes(settings, strikes) {
 async function setAction(settings, guild, action) {
   if (action === "TIMEOUT") {
     if (!guild.members.me.permissions.has("ModerateMembers")) {
-      return "I do not permission to timeout members";
+      return "I do not have permission to timeout members";
     }
   }
 
@@ -368,26 +426,8 @@ function getWhitelist(guild, settings) {
   for (const channelId of whitelist) {
     const channel = guild.channels.cache.get(channelId);
     if (!channel) continue;
-    if (channel) channels.push(channel.toString());
+    channels.push(channel.toString());
   }
 
   return `Whitelisted channels: ${channels.join(", ")}`;
-}
-
-async function whiteListAdd(guild, settings, channelId) {
-  const whitelist = settings.automod.wh_channels || (settings.automod.wh_channels = []);
-  if (whitelist.includes(channelId)) return "Channel is already whitelisted";
-  whitelist.push(channelId);
-  await settings.save();
-  await syncNativeAutomod(guild, settings).catch(() => {});
-  return `Channel whitelisted!`;
-}
-
-async function whiteListRemove(guild, settings, channelId) {
-  const whitelist = settings.automod.wh_channels || [];
-  if (!whitelist.includes(channelId)) return "Channel is not whitelisted";
-  whitelist.splice(whitelist.indexOf(channelId), 1);
-  await settings.save();
-  await syncNativeAutomod(guild, settings).catch(() => {});
-  return `Channel removed from whitelist!`;
 }

@@ -15,7 +15,7 @@ module.exports = {
     subcommands: [
       {
         trigger: "ghostping <on|off>",
-        description: "detect and logs ghost mentions in your server",
+        description: "detect deleted mentions and notify the mentioned users",
       },
       {
         trigger: "spam <on|off>",
@@ -33,7 +33,7 @@ module.exports = {
     options: [
       {
         name: "ghostping",
-        description: "detects and logs ghost mentions in your server",
+        description: "detects deleted mentions and notifies the mentioned users",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -101,8 +101,10 @@ module.exports = {
           {
             name: "threshold",
             description: "configuration threshold (default is 3 mentions)",
-            required: true,
+            required: false,
             type: ApplicationCommandOptionType.Integer,
+            minValue: 1,
+            maxValue: 50,
           },
         ],
       },
@@ -111,27 +113,27 @@ module.exports = {
 
   async messageRun(message, args, data) {
     const settings = data.settings;
-    const sub = args[0].toLowerCase();
+    const sub = (args[0] || "").toLowerCase();
 
     let response;
     if (sub == "ghostping") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await antiGhostPing(settings, status);
     }
 
     //
     else if (sub == "spam") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await antiSpam(settings, status);
     }
 
     //
     else if (sub === "massmention") {
-      const status = args[1].toLowerCase();
-      const threshold = args[2] || 3;
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
+      const threshold = args[2] === undefined ? 3 : Number.parseInt(args[2], 10);
       response = await antiMassMention(settings, status, threshold);
     }
 
@@ -162,26 +164,32 @@ module.exports = {
 };
 
 async function antiGhostPing(settings, input) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   settings.automod.anti_ghostping = status;
   await settings.save();
   return `Configuration saved! Anti-Ghostping is now ${status ? "enabled" : "disabled"}`;
 }
 
 async function antiSpam(settings, input) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   settings.automod.anti_spam = status;
   await settings.save();
   return `Antispam detection is now ${status ? "enabled" : "disabled"}`;
 }
 
 async function antiMassMention(settings, input, threshold) {
-  const status = input.toUpperCase() === "ON" ? true : false;
+  const status = input.toUpperCase() === "ON";
   if (!status) {
     settings.automod.anti_massmention = 0;
-  } else {
-    settings.automod.anti_massmention = threshold;
+    await settings.save();
+    return "Mass mention detection is now disabled";
   }
+
+  const value = threshold === null || threshold === undefined ? 3 : Number(threshold);
+  if (!Number.isInteger(value) || value < 1 || value > 50) {
+    return "Mass mention threshold must be a number between 1 and 50.";
+  }
+  settings.automod.anti_massmention = value;
   await settings.save();
-  return `Mass mention detection is now ${status ? "enabled" : "disabled"}`;
+  return `Mass mention detection is now enabled at ${value}+ mentions`;
 }

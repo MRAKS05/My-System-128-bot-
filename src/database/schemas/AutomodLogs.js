@@ -36,4 +36,18 @@ module.exports = {
       strikes,
     }).save();
   },
+
+  getAutoModLogs: async (guildId, memberId) =>
+    Model.find({
+      guild_id: guildId,
+      member_id: memberId,
+    })
+      .sort({ created_at: 1 })
+      .lean(),
+
+  clearAutoModLogs: async (guildId, memberId) =>
+    Model.deleteMany({
+      guild_id: guildId,
+      member_id: memberId,
+    }),
 };

@@ -1,6 +1,7 @@
 const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
+const { splitCommaList } = require("@helpers/AutomodParsing");
 
 /**
  * @type {import("@structures/Command")}
@@ -13,10 +14,10 @@ module.exports = {
   command: {
     enabled: true,
     minArgsCount: 1,
-    usage: "<add|remove|list> [word]",
+    usage: "<add|remove|list> [word, word]",
     subcommands: [
-      { trigger: "add <word>", description: "add a filtered word" },
-      { trigger: "remove <word>", description: "remove a filtered word" },
+      { trigger: "add <word>, <word>", description: "add one or more filtered words (comma-separated)" },
+      { trigger: "remove <word>, <word>", description: "remove one or more filtered words (comma-separated)" },
       { trigger: "list", description: "list filtered words" },
     ],
   },
@@ -26,12 +27,12 @@ module.exports = {
     options: [
       {
         name: "add",
-        description: "add a filtered word",
+        description: "add filtered words (comma-separated)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "word",
-            description: "the word or phrase to filter",
+            description: "word(s) or phrase(s) to filter, separated by commas",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -39,12 +40,12 @@ module.exports = {
       },
       {
         name: "remove",
-        description: "remove a filtered word",
+        description: "remove filtered words (comma-separated)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "word",
-            description: "the word or phrase to remove",
+            description: "word(s) or phrase(s) to remove, separated by commas",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -76,7 +77,12 @@ module.exports = {
 };
 
 async function run(sub, value, settings) {
-  const words = settings.automod.badwords || [];
+  const stored = Array.isArray(settings.automod.badwords) ? settings.automod.badwords : [];
+  const words = [...new Set(splitCommaList(stored).map((word) => word.toLowerCase()))];
+  if (words.join("\n") !== stored.join("\n")) {
+    settings.automod.badwords = words;
+    await settings.save();
+  }
 
   if (sub === "list") {
     if (!words.length) return "No filtered words configured.";
@@ -87,24 +93,46 @@ async function run(sub, value, settings) {
     return { embeds: [embed] };
   }
 
-  const word = (value || "").toLowerCase().trim();
-  if (!word) return "Provide a word or phrase.";
-  if (word.length > 100) return "Filtered words must be 100 characters or fewer.";
+  if (sub !== "add" && sub !== "remove") return "Invalid subcommand. Use `add`, `remove` or `list`.";
+
+  const entries = splitCommaList(value)
+    .map((word) => word.toLowerCase())
+    .filter((word) => word.length <= 100);
+
+  if (!entries.length) {
+    return "Provide one or more words (100 characters or fewer each), separated by commas.";
+  }
 
   if (sub === "add") {
-    if (words.includes(word)) return `\`${word}\` is already filtered.`;
-    settings.automod.badwords.push(word);
+    const added = [];
+    const already = [];
+    for (const word of entries) {
+      if (words.includes(word)) already.push(word);
+      else {
+        words.push(word);
+        added.push(word);
+      }
+    }
+    if (!added.length) return `${already.map((word) => `\`${word}\``).join(", ")} already filtered.`;
     await settings.save();
-    return `\`SYSTEM 128 // FILTER UPDATED\` — \`${word}\` is now blocked.`;
+    const lines = [`\`SYSTEM 128 // FILTER UPDATED\` — blocked: ${added.map((w) => `\`${w}\``).join(", ")}`];
+    if (already.length) lines.push(`Already filtered: ${already.map((w) => `\`${w}\``).join(", ")}`);
+    return lines.join("\n");
   }
 
-  if (sub === "remove") {
+  const removed = [];
+  const missing = [];
+  for (const word of entries) {
     const index = words.indexOf(word);
-    if (index < 0) return `\`${word}\` is not filtered.`;
-    settings.automod.badwords.splice(index, 1);
-    await settings.save();
-    return `\`SYSTEM 128 // FILTER UPDATED\` — \`${word}\` is no longer blocked.`;
+    if (index < 0) missing.push(word);
+    else {
+      words.splice(index, 1);
+      removed.push(word);
+    }
   }
-
-  return "Invalid subcommand. Use `add`, `remove` or `list`.";
+  if (!removed.length) return `${missing.map((word) => `\`${word}\``).join(", ")} not filtered.`;
+  await settings.save();
+  const lines = [`\`SYSTEM 128 // FILTER UPDATED\` — unblocked: ${removed.map((w) => `\`${w}\``).join(", ")}`];
+  if (missing.length) lines.push(`Not filtered: ${missing.map((w) => `\`${w}\``).join(", ")}`);
+  return lines.join("\n");
 }

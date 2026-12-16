@@ -1,23 +1,26 @@
 const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
+const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
+const { SENSITIVITY_LEVELS, getSourceSummary } = require("@helpers/ThreatLists");
 
 /**
  * @type {import("@structures/Command")}
  */
 module.exports = {
   name: "links",
-  description: "manage the automod allowed links",
+  description: "manage the automod link filtering and allowed domains",
   category: "AUTOMOD",
   userPermissions: ["ManageGuild"],
   command: {
     enabled: true,
     minArgsCount: 1,
-    usage: "<add|remove|list> [domain]",
+    usage: "<add|remove|list|sensitivity> [domains]",
     subcommands: [
-      { trigger: "add <domain>", description: "allow links from a domain" },
-      { trigger: "remove <domain>", description: "remove an allowed domain" },
-      { trigger: "list", description: "list allowed domains" },
+      { trigger: "add <domain>, <domain>", description: "trust one or more domains (comma-separated)" },
+      { trigger: "remove <domain>, <domain>", description: "remove one or more allowed domains (comma-separated)" },
+      { trigger: "list", description: "list allowed domains and link threat-list sensitivity" },
+      { trigger: "sensitivity <low|medium|high>", description: "set how aggressive the online threat-list check is" },
     ],
   },
   slashCommand: {
@@ -26,12 +29,12 @@ module.exports = {
     options: [
       {
         name: "add",
-        description: "allow links from a domain",
+        description: "trust domains (comma-separated)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "domain",
-            description: "the domain to allow (e.g. youtube.com)",
+            description: "domain(s) to allow, separated by commas (e.g. youtube.com, example.com)",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -39,12 +42,12 @@ module.exports = {
       },
       {
         name: "remove",
-        description: "remove an allowed domain",
+        description: "remove allowed domains (comma-separated)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "domain",
-            description: "the domain to remove",
+            description: "domain(s) to remove, separated by commas",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -52,15 +55,33 @@ module.exports = {
       },
       {
         name: "list",
-        description: "list allowed domains",
+        description: "list allowed domains and link sensitivity",
         type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
+        name: "sensitivity",
+        description: "set link threat-list sensitivity",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "level",
+            description: "low checks one scam list; high checks all lists plus risky-host heuristics",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: [
+              { name: "Low", value: "low" },
+              { name: "Medium", value: "medium" },
+              { name: "High", value: "high" },
+            ],
+          },
+        ],
       },
     ],
   },
 
   async messageRun(message, args, data) {
     const sub = args[0].toLowerCase();
-    const value = args[1];
+    const value = args.slice(1).join(" ").trim();
     const response = await run(sub, value, data.settings);
     await syncNativeAutomod(message.guild, data.settings).catch(() => {});
     await message.safeReply(response);
@@ -68,7 +89,8 @@ module.exports = {
 
   async interactionRun(interaction, data) {
     const sub = interaction.options.getSubcommand();
-    const value = interaction.options.getString("domain");
+    const value =
+      sub === "sensitivity" ? interaction.options.getString("level") : interaction.options.getString("domain");
     const response = await run(sub, value, data.settings);
     await syncNativeAutomod(interaction.guild, data.settings).catch(() => {});
     await interaction.followUp(response);
@@ -76,40 +98,92 @@ module.exports = {
 };
 
 async function run(sub, value, settings) {
-  const domains = settings.automod.allowed_links || [];
+  const domains = Array.isArray(settings.automod.allowed_links)
+    ? settings.automod.allowed_links
+    : (settings.automod.allowed_links = []);
+  const sensitivity = SENSITIVITY_LEVELS.includes(settings.automod.link_sensitivity)
+    ? settings.automod.link_sensitivity
+    : "medium";
 
   if (sub === "list") {
-    if (!domains.length) return "No allowed domains configured.";
     const embed = new EmbedBuilder()
       .setColor(EMBED_COLORS.BOT_EMBED)
       .setAuthor({ name: `Automod · Allowed Domains (${domains.length})` })
-      .setDescription(domains.map((domain) => `\`${domain}\``).join(", ").slice(0, 4000));
+      .setDescription(domains.map((domain) => `\`${domain}\``).join(", ").slice(0, 4000) || "No allowed domains configured.")
+      .addFields({
+        name: "Threat-list sensitivity",
+        value: `\`${sensitivity}\` — sources: ${getSourceSummary(sensitivity).join(", ")}${
+          sensitivity === "high" ? " + risky-host heuristics" : ""
+        }`,
+        inline: false,
+      });
     return { embeds: [embed] };
   }
 
-  const domain = (value || "")
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .split("/")[0]
-    .trim();
+  if (sub === "sensitivity") {
+    const level = String(value || "").toLowerCase();
+    if (!SENSITIVITY_LEVELS.includes(level)) return "Sensitivity must be `low`, `medium` or `high`.";
+    settings.automod.link_sensitivity = level;
+    await settings.save();
+    const note = settings.automod.anti_links
+      ? ""
+      : "\nLink filtering is currently off — this setting will apply once `/autodelete links` is enabled.";
+    return `\`SYSTEM 128 // LINK POLICY UPDATED\` — sensitivity is now **${level}** (${getSourceSummary(
+      level
+    ).join(", ")}${level === "high" ? " + risky-host heuristics" : ""}).${note}`;
+  }
 
-  if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return "Provide a valid domain, e.g. `youtube.com`.";
+  if (sub !== "add" && sub !== "remove") {
+    return "Invalid subcommand. Use `add`, `remove`, `list` or `sensitivity`.";
+  }
+
+  const rawEntries = splitCommaList(value);
+  if (!rawEntries.length) return "Provide one or more domains, separated by commas (e.g. `youtube.com, example.com`).";
+
+  const valid = [];
+  const invalid = [];
+  for (const entry of rawEntries) {
+    const domain = normalizeDomain(entry);
+    if (!domain) invalid.push(entry);
+    else if (!valid.includes(domain)) valid.push(domain);
+  }
+
+  if (!valid.length) return "Provide a valid domain, e.g. `youtube.com`.";
 
   if (sub === "add") {
-    if (domains.includes(domain)) return `\`${domain}\` is already allowed.`;
-    settings.automod.allowed_links.push(domain);
+    const added = [];
+    const already = [];
+    for (const domain of valid) {
+      if (domains.includes(domain)) already.push(domain);
+      else {
+        domains.push(domain);
+        added.push(domain);
+      }
+    }
+    if (!added.length) {
+      return `${already.map((domain) => `\`${domain}\``).join(", ")} already allowed.`;
+    }
     await settings.save();
-    return `\`SYSTEM 128 // LINK POLICY UPDATED\` — \`${domain}\` is now allowed.`;
+    const lines = [`\`SYSTEM 128 // LINK POLICY UPDATED\` — allowed: ${added.map((d) => `\`${d}\``).join(", ")}`];
+    if (already.length) lines.push(`Already allowed: ${already.map((d) => `\`${d}\``).join(", ")}`);
+    if (invalid.length) lines.push(`Invalid: ${invalid.join(", ")}`);
+    return lines.join("\n");
   }
 
-  if (sub === "remove") {
+  const removed = [];
+  const missing = [];
+  for (const domain of valid) {
     const index = domains.indexOf(domain);
-    if (index < 0) return `\`${domain}\` is not in the allowed list.`;
-    settings.automod.allowed_links.splice(index, 1);
-    await settings.save();
-    return `\`SYSTEM 128 // LINK POLICY UPDATED\` — \`${domain}\` is no longer allowed.`;
+    if (index < 0) missing.push(domain);
+    else {
+      domains.splice(index, 1);
+      removed.push(domain);
+    }
   }
-
-  return "Invalid subcommand. Use `add`, `remove` or `list`.";
+  if (!removed.length) return `${missing.map((domain) => `\`${domain}\``).join(", ")} not in the allowed list.`;
+  await settings.save();
+  const lines = [`\`SYSTEM 128 // LINK POLICY UPDATED\` — removed: ${removed.map((d) => `\`${d}\``).join(", ")}`];
+  if (missing.length) lines.push(`Not allowed: ${missing.map((d) => `\`${d}\``).join(", ")}`);
+  if (invalid.length) lines.push(`Invalid: ${invalid.join(", ")}`);
+  return lines.join("\n");
 }
