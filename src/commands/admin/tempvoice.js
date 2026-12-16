@@ -5,6 +5,7 @@ const {
   ensureHubs,
   findHub,
   getMaxBitrate,
+  getEmptyDelay,
   formatChannel,
   formatRoles,
   buildStatusEmbed,
@@ -310,11 +311,11 @@ module.exports = {
           },
           {
             name: "value",
-            description: "seconds (0-300)",
+            description: "seconds (0-2)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             minValue: 0,
-            maxValue: 300,
+            maxValue: 2,
           },
         ],
       },
@@ -574,6 +575,7 @@ function ensureHub(settings, hubChannel) {
  */
 function applySetup(settings, hubChannel, options) {
   const hub = ensureHub(settings, hubChannel);
+  hub.empty_delay = getEmptyDelay(hub.empty_delay);
   if (options.category !== undefined) hub.category_id = options.category?.id || null;
   if (options.creatorRole !== undefined) hub.creator_roles = options.creatorRole ? [options.creatorRole.id] : [];
   if (options.managerRole !== undefined) hub.manager_roles = options.managerRole ? [options.managerRole.id] : [];
@@ -611,7 +613,7 @@ function hubSummary(hub, guild) {
     `> MANAGERS: ${formatRoles(hub.manager_roles, guild)}`,
     `> NAME: \`${hub.name_template}\``,
     `> DEFAULTS: limit ${hub.default_limit} • ${Math.round((hub.default_bitrate || 64000) / 1000)} kbps • ${hub.default_region}`,
-    `> CLEANUP: ${hub.empty_delay}s after empty • max ${hub.max_rooms} room(s)`,
+    `> CLEANUP: ${getEmptyDelay(hub.empty_delay)}s after empty • max ${hub.max_rooms} room(s)`,
     `> OWNER LEAVES: ${hub.owner_leave}`,
   ].join("\n");
 }
@@ -693,7 +695,7 @@ async function setDefault(settings, guild, args) {
     hub.default_region = value.toLowerCase() || "auto";
   } else if (key === "empty-delay") {
     const seconds = Number(value);
-    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 300) return "Delay must be between 0 and 300 seconds.";
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 2) return "Delay must be between 0 and 2 seconds.";
     hub.empty_delay = seconds;
   } else if (key === "max-rooms") {
     const maxRooms = Number(value);

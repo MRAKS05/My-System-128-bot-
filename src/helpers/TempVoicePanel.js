@@ -84,7 +84,10 @@ function buildPanel(room, channel) {
       .setCustomId(`tv:transfer:${channel.id}`)
       .setLabel("Transfer")
       .setEmoji("👑")
-      .setStyle(ButtonStyle.Primary),
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  const row3 = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId(`tv:more:${channel.id}`)
       .setPlaceholder("More controls...")
@@ -98,7 +101,15 @@ function buildPanel(room, channel) {
       )
   );
 
-  return { embeds: [embed], components: [row1, row2] };
+  const content = room.owner_id
+    ? `<@${room.owner_id}> your temporary voice room is ready. Use the controls below.`
+    : "Temporary voice room controls.";
+
+  return {
+    content,
+    embeds: [embed],
+    components: [row1, row2, row3],
+  };
 }
 
 /**

@@ -62,6 +62,17 @@ function clampBitrate(value, guild) {
 }
 
 /**
+ * Empty rooms are removed almost immediately so nobody can slip into an abandoned room.
+ * @param {number|string} value
+ * @returns {number}
+ */
+function getEmptyDelay(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return TEMP_VOICE.EMPTY_DELAY;
+  return Math.min(Math.max(parsed, 0), TEMP_VOICE.EMPTY_DELAY);
+}
+
+/**
  * @param {string} template
  * @param {import("discord.js").GuildMember} member
  * @param {number} [number]
@@ -136,7 +147,7 @@ function buildStatusEmbed(guild, hubs) {
         `**Managers:** ${formatRoles(hub.manager_roles, guild)}`,
         `**Name:** \`${hub.name_template || TEMP_VOICE.DEFAULT_NAME}\``,
         `**Defaults:** limit ${hub.default_limit ?? 0} • ${Math.round((hub.default_bitrate || 64000) / 1000)} kbps • ${hub.default_region || "auto"}`,
-        `**Cleanup:** ${hub.empty_delay ?? 10}s after empty • max ${hub.max_rooms ?? 1} room(s) per user`,
+        `**Cleanup:** ${getEmptyDelay(hub.empty_delay)}s after empty • max ${hub.max_rooms ?? 1} room(s) per user`,
         `**Owner leaves:** ${ownerLeave}`,
       ].join("\n"),
     });
@@ -156,6 +167,7 @@ module.exports = {
   findHub,
   getMaxBitrate,
   clampBitrate,
+  getEmptyDelay,
   formatRoomName,
   formatRoles,
   formatChannel,

@@ -12,7 +12,14 @@ const {
 const { TEMP_VOICE } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 const Logger = require("@helpers/Logger");
-const { getHubs, findHub, clampBitrate, formatRoomName, getMaxBitrate } = require("@helpers/TempVoiceConfig");
+const {
+  getHubs,
+  findHub,
+  clampBitrate,
+  getEmptyDelay,
+  formatRoomName,
+  getMaxBitrate,
+} = require("@helpers/TempVoiceConfig");
 const { loadRooms, getRoom, getRooms, saveRoom, createRoom, removeRoom } = require("@helpers/TempVoiceStore");
 const { isLocked, isHidden, buildPanel, buildInfoEmbed } = require("@helpers/TempVoicePanel");
 
@@ -69,7 +76,7 @@ function cancelCleanup(channelId) {
  */
 function scheduleCleanup(client, room, hub) {
   cancelCleanup(room._id);
-  const seconds = Math.min(Math.max(Number(hub?.empty_delay ?? TEMP_VOICE.EMPTY_DELAY) || 0, 0), 300);
+  const seconds = getEmptyDelay(hub?.empty_delay ?? TEMP_VOICE.EMPTY_DELAY);
 
   const timer = setTimeout(async () => {
     cleanupTimers.delete(room._id);
@@ -117,17 +124,24 @@ async function refreshPanel(client, room) {
   }
 
   if (panelMessage) {
-    await panelMessage.edit(payload).catch((ex) => {
-      Logger.error("tempVoice panel edit", ex);
-      return null;
-    });
+    await panelMessage
+      .edit({ ...payload, allowedMentions: { parse: [] } })
+      .catch((ex) => {
+        Logger.error("tempVoice panel edit", ex);
+        return null;
+      });
     return panelMessage;
   }
 
-  const sent = await channel.send(payload).catch((ex) => {
-    Logger.error("tempVoice panel send", ex);
-    return null;
-  });
+  const sent = await channel
+    .send({
+      ...payload,
+      allowedMentions: room.owner_id ? { users: [room.owner_id] } : { parse: [] },
+    })
+    .catch((ex) => {
+      Logger.error("tempVoice panel send", ex);
+      return null;
+    });
   if (sent) {
     room.panel_message_id = sent.id;
     await saveRoom(room).catch((ex) => Logger.error("tempVoice panel save", ex));

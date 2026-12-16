@@ -125,7 +125,7 @@ const Schema = new mongoose.Schema({
         default_limit: { type: Number, default: 0 },
         default_bitrate: { type: Number, default: 64000 },
         default_region: { type: String, default: "auto" },
-        empty_delay: { type: Number, default: 10 },
+        empty_delay: { type: Number, default: 2 },
         max_rooms: { type: Number, default: 1 },
         owner_leave: { type: String, enum: ["TRANSFER", "CLAIM", "DELETE"], default: "TRANSFER" },
       },

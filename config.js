@@ -151,7 +151,7 @@ module.exports = {
     DEFAULT_LIMIT: 0,
     DEFAULT_BITRATE: 64000,
     DEFAULT_REGION: "auto",
-    EMPTY_DELAY: 10,
+    EMPTY_DELAY: 2,
     MAX_ROOMS: 1,
   },
 };
