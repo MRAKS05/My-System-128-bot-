@@ -56,9 +56,9 @@ module.exports = async (client) => {
       inviteHandler.cacheGuildInvites(guild);
     }
 
-    // sync bot-configured rules to Discord native AutoMod
+    // sync bot-configured rules to Discord native AutoMod when the guild has it set up
     if (client.config.AUTOMOD.ENABLED) {
-      await syncNativeAutomod(guild, settings).catch(() => {});
+      await syncNativeAutomod(guild, settings, { requireExisting: true }).catch(() => {});
     }
   }
 

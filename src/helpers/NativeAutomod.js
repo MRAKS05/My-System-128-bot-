@@ -33,7 +33,8 @@ const normalizeSignature = (rule) => {
     .map((action) => {
       const metadata = action.metadata || {};
       const cleanMeta = {};
-      if (metadata.channelId) cleanMeta.channelId = metadata.channelId;
+      const channelId = metadata.channelId || metadata.channel;
+      if (channelId) cleanMeta.channelId = String(channelId);
       if (metadata.durationSeconds) cleanMeta.durationSeconds = metadata.durationSeconds;
       if (metadata.customMessage) cleanMeta.customMessage = metadata.customMessage;
       return { type: action.type, metadata: Object.keys(cleanMeta).length ? cleanMeta : undefined };
@@ -81,7 +82,7 @@ function buildDesiredRules(settings, guild) {
     if (alertChannelId) {
       actions.push({
         type: AutoModerationActionType.SendAlertMessage,
-        metadata: { channelId: alertChannelId },
+        metadata: { channel: alertChannelId },
       });
     }
     if (allowTimeout && sharedAction === "TIMEOUT") {
@@ -170,7 +171,7 @@ function buildDesiredRules(settings, guild) {
  * @param {import("discord.js").Guild} guild
  * @param {object} settings
  */
-async function syncNativeAutomod(guild, settings) {
+async function syncNativeAutomod(guild, settings, { requireExisting = false } = {}) {
   if (!guild || !settings?.automod) return { ok: false, reason: "missing_data" };
 
   const me = guild.members.me;
@@ -180,25 +181,52 @@ async function syncNativeAutomod(guild, settings) {
 
   try {
     const existing = await guild.autoModerationRules.fetch();
+    if (requireExisting && existing.size === 0) {
+      return { ok: true, skipped: true, created: 0, updated: 0, removed: 0 };
+    }
+
     const managed = existing.filter((rule) => rule.name.startsWith(RULE_PREFIX));
     const desired = buildDesiredRules(settings, guild);
-    const desiredNames = new Set(desired.map((rule) => rule.name));
+    const singleTriggerTypes = new Set([
+      AutoModerationRuleTriggerType.KeywordPreset,
+      AutoModerationRuleTriggerType.MentionSpam,
+      AutoModerationRuleTriggerType.Spam,
+    ]);
 
     const result = { ok: true, created: 0, updated: 0, removed: 0 };
 
     for (const payload of desired) {
-      const current = managed.find((rule) => rule.name === payload.name);
+      const current = singleTriggerTypes.has(payload.triggerType)
+        ? existing.find(
+            (rule) =>
+              rule.triggerType === payload.triggerType &&
+              rule.eventType === (payload.eventType ?? AutoModerationRuleEventType.MessageSend)
+          )
+        : managed.find((rule) => rule.name === payload.name);
+
       if (!current) {
         await guild.autoModerationRules.create(payload);
         result.created += 1;
-      } else if (normalizeSignature(current) !== normalizeSignature(payload)) {
-        await guild.autoModerationRules.edit(current.id, payload);
+        continue;
+      }
+
+      const nextPayload =
+        singleTriggerTypes.has(payload.triggerType) && current.name !== payload.name
+          ? { ...payload, name: current.name }
+          : payload;
+      if (normalizeSignature(current) !== normalizeSignature(nextPayload)) {
+        await guild.autoModerationRules.edit(current.id, nextPayload);
         result.updated += 1;
       }
     }
 
+    // Remove only bot-managed rules that are no longer desired; never touch admin-created rules.
     for (const rule of managed) {
-      if (desiredNames.has(rule.name)) continue;
+      const stillDesired =
+        desired.some((payload) => payload.name === rule.name) ||
+        (singleTriggerTypes.has(rule.triggerType) &&
+          desired.some((payload) => payload.triggerType === rule.triggerType));
+      if (stillDesired) continue;
       await guild.autoModerationRules.delete(rule.id).catch(() => {});
       result.removed += 1;
     }
@@ -212,6 +240,7 @@ async function syncNativeAutomod(guild, settings) {
 function formatSyncResult(result) {
   if (!result) return "";
   if (result.ok) {
+    if (result.skipped) return "Native AutoMod not set up on this server — skipped.";
     const parts = [];
     if (result.created) parts.push(`created ${result.created}`);
     if (result.updated) parts.push(`updated ${result.updated}`);
