@@ -1,6 +1,7 @@
 const { counterHandler, inviteHandler, presenceHandler, tempVoiceHandler } = require("@src/handlers");
 const { cacheReactionRoles } = require("@schemas/ReactionRoles");
 const { getSettings } = require("@schemas/Guild");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 const { EmbedBuilder } = require("discord.js");
 
 const ONLINE_MESSAGES = [
@@ -53,6 +54,11 @@ module.exports = async (client) => {
     // cache invites
     if (settings.invite.tracking) {
       inviteHandler.cacheGuildInvites(guild);
+    }
+
+    // sync bot-configured rules to Discord native AutoMod
+    if (client.config.AUTOMOD.ENABLED) {
+      await syncNativeAutomod(guild, settings).catch(() => {});
     }
   }
 

@@ -1,5 +1,6 @@
 const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -61,6 +62,7 @@ module.exports = {
     const sub = args[0].toLowerCase();
     const value = args.slice(1).join(" ").trim();
     const response = await run(sub, value, data.settings);
+    await syncNativeAutomod(message.guild, data.settings).catch(() => {});
     await message.safeReply(response);
   },
 
@@ -68,6 +70,7 @@ module.exports = {
     const sub = interaction.options.getSubcommand();
     const value = interaction.options.getString("word");
     const response = await run(sub, value, data.settings);
+    await syncNativeAutomod(interaction.guild, data.settings).catch(() => {});
     await interaction.followUp(response);
   },
 };

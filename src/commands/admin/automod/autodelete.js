@@ -1,4 +1,5 @@
 const { ApplicationCommandOptionType } = require("discord.js");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -155,6 +156,7 @@ module.exports = {
 
     //
     else response = "Invalid command usage!";
+    await syncNativeAutomod(message.guild, settings).catch(() => {});
     await message.safeReply(response);
   },
 
@@ -170,6 +172,7 @@ module.exports = {
     else if (sub === "maxlines") response = await maxLines(settings, interaction.options.getInteger("amount"));
     else response = "Invalid command usage!";
 
+    await syncNativeAutomod(interaction.guild, settings).catch(() => {});
     await interaction.followUp(response);
   },
 };

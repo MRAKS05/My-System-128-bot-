@@ -1,4 +1,5 @@
 const { ApplicationCommandOptionType } = require("discord.js");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -108,8 +109,9 @@ module.exports = {
 
 async function setLimit(limit, settings) {
   settings.max_warn.limit = limit;
+  settings.automod.strikes = limit;
   await settings.save();
-  return `Configuration saved! Maximum warnings is set to ${limit}`;
+  return `Configuration saved! Warning limit (manual warns + automod) is set to ${limit}`;
 }
 
 async function setAction(guild, action, settings) {
@@ -132,6 +134,8 @@ async function setAction(guild, action, settings) {
   }
 
   settings.max_warn.action = action;
+  settings.automod.action = action;
   await settings.save();
-  return `Configuration saved! Automod action is set to ${action}`;
+  await syncNativeAutomod(guild, settings).catch(() => {});
+  return `Configuration saved! Warning action (manual warns + automod) is set to ${action}`;
 }

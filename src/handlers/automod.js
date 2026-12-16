@@ -1,7 +1,7 @@
 const { EmbedBuilder } = require("discord.js");
 const { containsLink, containsDiscordInvite } = require("@helpers/Utils");
 const { getMember } = require("@schemas/Member");
-const { addModAction } = require("@helpers/ModUtils");
+const ModUtils = require("@helpers/ModUtils");
 const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
@@ -9,8 +9,11 @@ const { hasModRole } = require("@helpers/ModRoles");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
+const floodCache = new Map();
 const MESSAGE_SPAM_THRESHOLD = 3000;
 const DUPLICATE_WINDOW = 60 * 1000;
+const FLOOD_MESSAGE_LIMIT = 5;
+const FLOOD_WINDOW = 3000;
 
 // Cleanup the cache
 setInterval(
@@ -24,6 +27,11 @@ setInterval(
       if (Date.now() - value.timestamp > DUPLICATE_WINDOW) {
         duplicateCache.delete(key);
       }
+    });
+    floodCache.forEach((value, key) => {
+      const recent = value.filter((timestamp) => Date.now() - timestamp <= FLOOD_WINDOW);
+      if (recent.length) floodCache.set(key, recent);
+      else floodCache.delete(key);
     });
   },
   10 * 60 * 1000
@@ -60,7 +68,7 @@ const shouldModerate = (message, settings) => {
   if (member.permissions.has(["KickMembers", "BanMembers", "ManageGuild"])) return false;
 
   // Ignore Possible Channel Moderators
-  if (channel.permissionsFor(message.member).has("ManageMessages")) return false;
+  if (channel.permissionsFor(message.member)?.has("ManageMessages")) return false;
   return true;
 };
 
@@ -90,16 +98,16 @@ async function performAutomod(message, settings) {
   const fields = [];
 
   // Max mentions
-  if (mentions.members.size > automod.max_mentions) {
+  if (automod.max_mentions > 0 && mentions.members.size > automod.max_mentions) {
     fields.push({ name: "Mentions", value: `${mentions.members.size}/${automod.max_mentions}`, inline: true });
-    // strikesTotal += mentions.members.size - automod.max_mentions;
+    shouldDelete = true;
     strikesTotal += 1;
   }
 
   // Maxrole mentions
-  if (mentions.roles.size > automod.max_role_mentions) {
+  if (automod.max_role_mentions > 0 && mentions.roles.size > automod.max_role_mentions) {
     fields.push({ name: "RoleMentions", value: `${mentions.roles.size}/${automod.max_role_mentions}`, inline: true });
-    // strikesTotal += mentions.roles.size - automod.max_role_mentions;
+    shouldDelete = true;
     strikesTotal += 1;
   }
 
@@ -107,6 +115,7 @@ async function performAutomod(message, settings) {
     // check everyone mention
     if (mentions.everyone) {
       fields.push({ name: "Everyone Mention", value: "✓", inline: true });
+      shouldDelete = true;
       strikesTotal += 1;
     }
 
@@ -117,7 +126,7 @@ async function performAutomod(message, settings) {
         value: `${mentions.users.size + mentions.roles.size}/${automod.anti_massmention}`,
         inline: true,
       });
-      // strikesTotal += mentions.users.size + mentions.roles.size - automod.anti_massmention;
+      shouldDelete = true;
       strikesTotal += 1;
     }
   }
@@ -211,33 +220,50 @@ async function performAutomod(message, settings) {
   }
 
   // Anti Spam
-  if (!automod.anti_links && automod.anti_spam) {
+  if (automod.anti_spam) {
+    let spamDetected = false;
+
+    // Flood detection: too many messages in a short window
+    const floodKey = author.id + "|" + message.guildId;
+    const now = Date.now();
+    const recent = (floodCache.get(floodKey) || []).filter((timestamp) => now - timestamp <= FLOOD_WINDOW);
+    recent.push(now);
+    floodCache.set(floodKey, recent);
+    if (recent.length > FLOOD_MESSAGE_LIMIT) {
+      fields.push({ name: "Message Flood", value: `${recent.length}/${FLOOD_MESSAGE_LIMIT} in 3s`, inline: true });
+      spamDetected = true;
+    }
+
+    // Repeated link spammed across multiple channels
     if (containsLink(content)) {
       const key = author.id + "|" + message.guildId;
       if (antispamCache.has(key)) {
-        let antispamInfo = antispamCache.get(key);
+        const antispamInfo = antispamCache.get(key);
         if (
           antispamInfo.channelId !== message.channelId &&
           antispamInfo.content === content &&
           Date.now() - antispamInfo.timestamp < MESSAGE_SPAM_THRESHOLD
         ) {
           fields.push({ name: "AntiSpam Detection", value: "✓", inline: true });
-          shouldDelete = true;
-          strikesTotal += 1;
+          spamDetected = true;
         }
       } else {
-        let antispamInfo = {
+        antispamCache.set(key, {
           channelId: message.channelId,
           content,
           timestamp: Date.now(),
-        };
-        antispamCache.set(key, antispamInfo);
+        });
       }
+    }
+
+    if (spamDetected) {
+      shouldDelete = true;
+      strikesTotal += 1;
     }
   }
 
   // Anti Invites
-  if (!automod.anti_links && automod.anti_invites) {
+  if (automod.anti_invites) {
     if (containsDiscordInvite(content)) {
       fields.push({ name: "Discord Invites", value: "✓", inline: true });
       shouldDelete = true;
@@ -254,13 +280,16 @@ async function performAutomod(message, settings) {
   }
 
   if (strikesTotal > 0) {
-    // add strikes to member
+    // add warnings to member (shared pool with manual /warn)
     const memberDb = await getMember(guild.id, author.id);
-    memberDb.strikes += strikesTotal;
+    memberDb.warnings = (memberDb.warnings || 0) + strikesTotal;
+    const totalWarnings = memberDb.warnings;
+    const maxWarnings = Number(settings.max_warn?.limit ?? automod.strikes ?? 10);
+    const targetMember = member || (await guild.members.fetch(author.id).catch(() => null));
 
     // log to db
     const reason = fields.map((field) => field.name + ": " + field.value).join("\n");
-    addAutoModLogToDb(member, content, reason, strikesTotal).catch(() => {});
+    addAutoModLogToDb(targetMember || member, content, reason, strikesTotal).catch(() => {});
 
     // send automod log
     if (settings.modlog_channel) {
@@ -285,21 +314,21 @@ async function performAutomod(message, settings) {
       .setAuthor({ name: "Auto Moderation" })
       .addFields(fields)
       .setDescription(
-        `You have received ${strikesTotal} strikes!\n\n` +
+        `You have received ${strikesTotal} warning${strikesTotal === 1 ? "" : "s"}!\n\n` +
           `**Guild:** ${guild.name}\n` +
-          `**Total Strikes:** ${memberDb.strikes} out of ${automod.strikes}`
+          `**Total Warnings:** ${totalWarnings} out of ${maxWarnings}`
       );
 
     author.send({ embeds: [strikeEmbed] }).catch((ex) => {});
 
-    // check if max strikes are received
-    if (memberDb.strikes >= automod.strikes) {
-      // Reset Strikes
-      memberDb.strikes = 0;
-
-      // Add Moderation Action
-      await addModAction(guild.members.me, member, "Automod: Max strikes received", automod.action).catch(() => {});
-    }
+    // shared warning action pipeline (same as manual warnings)
+    await ModUtils.applyWarningAction(
+      guild,
+      targetMember || author,
+      memberDb,
+      settings,
+      "Automod: Max warnings reached"
+    ).catch(() => {});
 
     await memberDb.save();
   }

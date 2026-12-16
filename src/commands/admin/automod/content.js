@@ -1,4 +1,5 @@
 const { ApplicationCommandOptionType } = require("discord.js");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 const CHECKS = {
   duplicates: "duplicate messages",
@@ -50,6 +51,7 @@ module.exports = {
     const check = (args[0] || "").toLowerCase();
     const status = (args[1] || "").toLowerCase();
     const response = await run(check, status, data.settings);
+    await syncNativeAutomod(message.guild, data.settings).catch(() => {});
     await message.safeReply(response);
   },
 
@@ -57,6 +59,7 @@ module.exports = {
     const check = interaction.options.getSubcommand();
     const status = interaction.options.getString("status");
     const response = await run(check, status, data.settings);
+    await syncNativeAutomod(interaction.guild, data.settings).catch(() => {});
     await interaction.followUp(response);
   },
 };

@@ -1,5 +1,6 @@
 const { ApplicationCommandOptionType, EmbedBuilder, ChannelType } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -100,6 +101,7 @@ module.exports = {
       response = await changeIgnored(data.settings, "ignored_channels", channel.id, action === "add");
     }
 
+    await syncNativeAutomod(message.guild, data.settings).catch(() => {});
     await message.safeReply(response);
   },
 
@@ -117,6 +119,7 @@ module.exports = {
       response = await changeIgnored(data.settings, "ignored_channels", channel.id, sub === "channeladd");
     }
 
+    await syncNativeAutomod(interaction.guild, data.settings).catch(() => {});
     await interaction.followUp(response);
   },
 };

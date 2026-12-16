@@ -18,12 +18,6 @@ const { hasModRole } = require("@helpers/ModRoles");
 const DEFAULT_TIMEOUT_HOURS = 24; //hours
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
 
-const DEFAULT_ESCALATION = [
-  { limit: 3, action: "TIMEOUT", duration: "1h" },
-  { limit: 5, action: "KICK" },
-  { limit: 7, action: "BAN" },
-];
-
 const memberInteract = (issuer, target) => {
   const { guild } = issuer;
   if (guild.ownerId === issuer.id) return true;
@@ -288,19 +282,8 @@ module.exports = class ModUtils {
       memberDb.warnings += 1;
       const settings = await getSettings(issuer.guild);
 
-      // graduated escalation takes precedence over the legacy max_warn limit
-      const escalated = await ModUtils.escalateWarns(issuer.guild, target, memberDb.warnings);
-
-      // legacy fallback only when no explicit escalation rules are configured
-      if (!settings.warn_escalation?.length && !escalated && memberDb.warnings === settings.max_warn.limit) {
-        await ModUtils.addModAction(
-          issuer.guild.members.me,
-          target,
-          "Max warnings reached",
-          settings.max_warn.action
-        ); // moderate
-        memberDb.warnings = 0; // reset warnings
-      }
+      // shared warning action pipeline (manual warns + automod strikes)
+      await ModUtils.applyWarningAction(issuer.guild, target, memberDb, settings, "Max warnings reached");
 
       await memberDb.save();
       await notifyTarget(target, { guild: issuer.guild, action: "warn", reason });
@@ -386,34 +369,47 @@ module.exports = class ModUtils {
   }
 
   /**
-   * Apply the warn escalation configured for the current warning count
+   * Shared warning action pipeline used by manual warnings and automod strikes.
+   * Custom escalation rules fire on matching warning counts; the shared max_warn
+   * limit/action fires once the count reaches the configured limit.
    * @param {import('discord.js').Guild} guild
-   * @param {import('discord.js').GuildMember} member
-   * @param {number} count
+   * @param {import('discord.js').GuildMember|import('discord.js').User} target
+   * @param {object} memberDb
+   * @param {object} settings
+   * @param {string} [reason]
    */
-  static async escalateWarns(guild, member, count) {
-    if (!guild || !member || !count) return null;
+  static async applyWarningAction(guild, target, memberDb, settings, reason = "Max warnings reached") {
+    if (!guild || !target || !memberDb || !settings) return null;
 
-    let settings;
-    try {
-      settings = await getSettings(guild);
-    } catch {
-      return null;
+    const count = Number(memberDb.warnings || 0);
+    const member =
+      target instanceof GuildMember ? target : await guild.members.fetch(target.id).catch(() => null);
+
+    const rules = Array.isArray(settings.warn_escalation) ? settings.warn_escalation : [];
+    if (rules.length > 0 && count > 0) {
+      const rule = rules.find((entry) => Number(entry.limit) === count);
+      const ruleAction = String(rule?.action || "").toUpperCase();
+      if (rule && ["TIMEOUT", "KICK", "BAN"].includes(ruleAction)) {
+        const duration = ruleAction === "TIMEOUT" ? parseDuration(rule.duration || "1h") || 60 * 60 * 1000 : null;
+        const result = await ModUtils.punish(guild, member?.user ?? target.user ?? target, ruleAction, {
+          duration,
+          reason: reason || `Automatic: reached ${count} warnings`,
+          moderator: guild.members.me,
+        });
+        if (result && typeof result !== "string") {
+          return `${ruleAction}${duration ? ` ${formatDuration(duration)}` : ""} (reached ${count} warnings)`;
+        }
+      }
     }
 
-    const rules = settings.warn_escalation?.length ? settings.warn_escalation : DEFAULT_ESCALATION;
-    const rule = rules.find((entry) => Number(entry.limit) === Number(count));
-    if (!rule) return null;
-
-    const duration = rule.action === "TIMEOUT" ? parseDuration(rule.duration || "1h") || 60 * 60 * 1000 : null;
-    const result = await ModUtils.punish(guild, member.user ?? member, rule.action, {
-      duration,
-      reason: `Automatic: reached ${count} warnings`,
-      moderator: guild.members.me,
-    });
-
-    if (!result || typeof result === "string") return null;
-    return `${rule.action}${duration ? ` ${formatDuration(duration)}` : ""} (reached ${count} warnings)`;
+    const limit = Number(settings.max_warn?.limit ?? settings.automod?.strikes ?? 10);
+    const action = String(settings.max_warn?.action || settings.automod?.action || "TIMEOUT").toUpperCase();
+    if (member && count >= limit && ["TIMEOUT", "KICK", "BAN"].includes(action)) {
+      await ModUtils.addModAction(guild.members.me, member, reason, action).catch(() => {});
+      memberDb.warnings = 0;
+      return `${action} (reached ${count} warnings)`;
+    }
+    return null;
   }
 
   /**

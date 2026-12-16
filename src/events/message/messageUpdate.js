@@ -1,4 +1,6 @@
 const { logMessageUpdate } = require("@helpers/LogUtils");
+const { getSettings } = require("@schemas/Guild");
+const { automodHandler } = require("@src/handlers");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -8,4 +10,10 @@ const { logMessageUpdate } = require("@helpers/LogUtils");
 module.exports = async (client, oldMessage, newMessage) => {
   if (!newMessage.guild) return;
   logMessageUpdate(oldMessage, newMessage).catch(() => {});
+
+  if (newMessage.partial || !newMessage.author || newMessage.author.bot) return;
+  if (oldMessage.content != null && oldMessage.content === newMessage.content) return;
+
+  const settings = await getSettings(newMessage.guild);
+  await automodHandler.performAutomod(newMessage, settings).catch(() => {});
 };

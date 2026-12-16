@@ -1,6 +1,7 @@
 const { EmbedBuilder, ApplicationCommandOptionType, ChannelType } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config.js");
 const { stripIndent } = require("common-tags");
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -29,6 +30,10 @@ module.exports = {
       {
         trigger: "debug <on|off>",
         description: "turns on automod for messages sent by admins and moderators",
+      },
+      {
+        trigger: "mentions <members> <roles>",
+        description: "set max user mentions and role mentions per message (0 disables)",
       },
       {
         trigger: "whitelist",
@@ -117,6 +122,29 @@ module.exports = {
         ],
       },
       {
+        name: "mentions",
+        description: "set max user and role mentions per message",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "members",
+            description: "max user mentions per message (0 disables)",
+            type: ApplicationCommandOptionType.Integer,
+            required: true,
+            minValue: 0,
+            maxValue: 50,
+          },
+          {
+            name: "roles",
+            description: "max role mentions per message (0 disables)",
+            type: ApplicationCommandOptionType.Integer,
+            required: true,
+            minValue: 0,
+            maxValue: 50,
+          },
+        ],
+      },
+      {
         name: "whitelist",
         description: "view whitelisted channels",
         type: ApplicationCommandOptionType.Subcommand,
@@ -166,14 +194,16 @@ module.exports = {
       }
       response = await setStrikes(settings, strikes);
     } else if (input === "action") {
-      const action = args[1].toUpperCase();
+      const action = (args[1] || "").toUpperCase();
       if (!action || !["TIMEOUT", "KICK", "BAN"].includes(action))
         return message.safeReply("Not a valid action. Action can be `Timeout`/`Kick`/`Ban`");
       response = await setAction(settings, message.guild, action);
     } else if (input === "debug") {
-      const status = args[1].toLowerCase();
+      const status = (args[1] || "").toLowerCase();
       if (!["on", "off"].includes(status)) return message.safeReply("Invalid status. Value must be `on/off`");
       response = await setDebug(settings, status);
+    } else if (input === "mentions") {
+      response = await setMentions(settings, Number.parseInt(args[1], 10), Number.parseInt(args[2], 10));
     }
 
     // whitelist
@@ -185,14 +215,14 @@ module.exports = {
     else if (input === "whitelistadd") {
       const match = message.guild.findMatchingChannels(args[1]);
       if (!match.length) return message.safeReply(`No channel found matching ${args[1]}`);
-      response = await whiteListAdd(settings, match[0].id);
+      response = await whiteListAdd(message.guild, settings, match[0].id);
     }
 
     // whitelist remove
     else if (input === "whitelistremove") {
       const match = message.guild.findMatchingChannels(args[1]);
       if (!match.length) return message.safeReply(`No channel found matching ${args[1]}`);
-      response = await whiteListRemove(settings, match[0].id);
+      response = await whiteListRemove(message.guild, settings, match[0].id);
     }
 
     //
@@ -211,14 +241,20 @@ module.exports = {
     else if (sub === "action")
       response = await setAction(settings, interaction.guild, interaction.options.getString("action"));
     else if (sub === "debug") response = await setDebug(settings, interaction.options.getString("status"));
-    else if (sub === "whitelist") {
+    else if (sub === "mentions") {
+      response = await setMentions(
+        settings,
+        interaction.options.getInteger("members"),
+        interaction.options.getInteger("roles")
+      );
+    } else if (sub === "whitelist") {
       response = getWhitelist(interaction.guild, settings);
     } else if (sub === "whitelistadd") {
       const channelId = interaction.options.getChannel("channel").id;
-      response = await whiteListAdd(settings, channelId);
+      response = await whiteListAdd(interaction.guild, settings, channelId);
     } else if (sub === "whitelistremove") {
       const channelId = interaction.options.getChannel("channel").id;
-      response = await whiteListRemove(settings, channelId);
+      response = await whiteListRemove(interaction.guild, settings, channelId);
     }
 
     await interaction.followUp(response);
@@ -227,20 +263,25 @@ module.exports = {
 
 async function getStatus(settings, guild) {
   const { automod } = settings;
-
   const logChannel = settings.modlog_channel
-    ? guild.channels.cache.get(settings.modlog_channel).toString()
+    ? guild.channels.cache.get(settings.modlog_channel)?.toString() || `<#${settings.modlog_channel}> (missing)`
     : "Not Configured";
+  const warnLimit = settings.max_warn?.limit ?? automod.strikes ?? 10;
+  const warnAction = settings.max_warn?.action || automod.action || "TIMEOUT";
+  const allowedCount = (automod.allowed_links || []).length;
+  const nativePresets = automod.native_presets?.length ? automod.native_presets.join(", ") : "None";
 
-  // String Builder
-  let desc = stripIndent`
-    ❯ **Max Lines**: ${automod.max_lines || "NA"}
-    ❯ **Anti-Massmention**: ${automod.anti_massmention > 0 ? "✓" : "✕"}
-    ❯ **Anti-Attachment**: ${automod.anti_attachment ? "✓" : "✕"}
-    ❯ **Anti-Links**: ${automod.anti_links ? "✓" : "✕"}
+  const desc = stripIndent`
+    ❯ **Preset**: ${automod.preset || "None"}
+    ❯ **Max Lines**: ${automod.max_lines || "Off"}
+    ❯ **Max Mentions**: ${automod.max_mentions || "Off"} users / ${automod.max_role_mentions || "Off"} roles
+    ❯ **Anti-Massmention**: ${automod.anti_massmention > 0 ? `${automod.anti_massmention}+ mentions` : "✕"}
+    ❯ **Anti-Attachment**: ${automod.anti_attachments ? "✓" : "✕"}
+    ❯ **Anti-Links**: ${automod.anti_links ? `✓ (${allowedCount} allowed domains)` : "✕"}
     ❯ **Anti-Invites**: ${automod.anti_invites ? "✓" : "✕"}
     ❯ **Anti-Spam**: ${automod.anti_spam ? "✓" : "✕"}
     ❯ **Anti-Ghostping**: ${automod.anti_ghostping ? "✓" : "✕"}
+    ❯ **Duplicates / Caps / Zalgo**: ${automod.duplicates ? "✓" : "✕"} / ${automod.caps ? "✓" : "✕"} / ${automod.zalgo ? "✓" : "✕"}
   `;
 
   const embed = new EmbedBuilder()
@@ -248,35 +289,29 @@ async function getStatus(settings, guild) {
     .setColor(EMBED_COLORS.BOT_EMBED)
     .setDescription(desc)
     .addFields(
+      { name: "Log Channel", value: logChannel, inline: true },
+      { name: "Warning Limit", value: String(warnLimit), inline: true },
+      { name: "Action", value: warnAction, inline: true },
+      { name: "Debug", value: automod.debug ? "✓" : "✕", inline: true },
+      { name: "Min Account Age", value: `${automod.min_account_age_days || 0} day(s)`, inline: true },
       {
-        name: "Log Channel",
-        value: logChannel,
+        name: "Anti-Raid",
+        value: automod.raid?.enabled ? `${automod.raid.joins} joins / ${automod.raid.window}s` : "✕",
         inline: true,
       },
-      {
-        name: "Max Strikes",
-        value: automod.strikes.toString(),
-        inline: true,
-      },
-      {
-        name: "Action",
-        value: automod.action,
-        inline: true,
-      },
-      {
-        name: "Debug",
-        value: automod.debug ? "✓" : "✕",
-        inline: true,
-      }
+      { name: "Native Presets", value: nativePresets, inline: true },
+      { name: "Ignored Roles/Channels", value: `${(automod.ignored_roles || []).length} / ${(automod.ignored_channels || []).length}`, inline: true }
     );
 
   return { embeds: [embed] };
 }
 
 async function setStrikes(settings, strikes) {
-  settings.automod.strikes = strikes;
+  const limit = Number.parseInt(strikes, 10);
+  settings.max_warn.limit = limit;
+  settings.automod.strikes = limit;
   await settings.save();
-  return `Configuration saved! Maximum strikes is set to ${strikes}`;
+  return `Configuration saved! Warning limit (automod + manual warns) is set to ${limit}`;
 }
 
 async function setAction(settings, guild, action) {
@@ -298,16 +333,31 @@ async function setAction(settings, guild, action) {
     }
   }
 
+  settings.max_warn.action = action;
   settings.automod.action = action;
   await settings.save();
-  return `Configuration saved! Automod action is set to ${action}`;
+  await syncNativeAutomod(guild, settings).catch(() => {});
+  return `Configuration saved! Warning action (automod + manual warns) is set to ${action}`;
 }
 
 async function setDebug(settings, input) {
-  const status = input.toLowerCase() === "on" ? true : false;
+  const status = input.toLowerCase() === "on";
   settings.automod.debug = status;
   await settings.save();
   return `Configuration saved! Automod debug is now ${status ? "enabled" : "disabled"}`;
+}
+
+async function setMentions(settings, members, roles) {
+  if (!Number.isInteger(members) || members < 0 || members > 50) {
+    return "Max user mentions must be a number between 0 and 50.";
+  }
+  if (!Number.isInteger(roles) || roles < 0 || roles > 50) {
+    return "Max role mentions must be a number between 0 and 50.";
+  }
+  settings.automod.max_mentions = members;
+  settings.automod.max_role_mentions = roles;
+  await settings.save();
+  return `Configuration saved! Mention limits: ${members || "off"} user(s), ${roles || "off"} role(s).`;
 }
 
 function getWhitelist(guild, settings) {
@@ -324,16 +374,20 @@ function getWhitelist(guild, settings) {
   return `Whitelisted channels: ${channels.join(", ")}`;
 }
 
-async function whiteListAdd(settings, channelId) {
-  if (settings.automod.wh_channels.includes(channelId)) return "Channel is already whitelisted";
-  settings.automod.wh_channels.push(channelId);
+async function whiteListAdd(guild, settings, channelId) {
+  const whitelist = settings.automod.wh_channels || (settings.automod.wh_channels = []);
+  if (whitelist.includes(channelId)) return "Channel is already whitelisted";
+  whitelist.push(channelId);
   await settings.save();
+  await syncNativeAutomod(guild, settings).catch(() => {});
   return `Channel whitelisted!`;
 }
 
-async function whiteListRemove(settings, channelId) {
-  if (!settings.automod.wh_channels.includes(channelId)) return "Channel is not whitelisted";
-  settings.automod.wh_channels.splice(settings.automod.wh_channels.indexOf(channelId), 1);
+async function whiteListRemove(guild, settings, channelId) {
+  const whitelist = settings.automod.wh_channels || [];
+  if (!whitelist.includes(channelId)) return "Channel is not whitelisted";
+  whitelist.splice(whitelist.indexOf(channelId), 1);
   await settings.save();
+  await syncNativeAutomod(guild, settings).catch(() => {});
   return `Channel removed from whitelist!`;
 }

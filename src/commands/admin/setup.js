@@ -4,11 +4,7 @@ const { parseDuration } = require("@helpers/duration");
 const { getModRoles } = require("@helpers/ModRoles");
 
 const ACTIONS = ["TIMEOUT", "KICK", "BAN"];
-const DEFAULT_ESCALATION = [
-  { limit: 3, action: "TIMEOUT", duration: "1h" },
-  { limit: 5, action: "KICK" },
-  { limit: 7, action: "BAN" },
-];
+const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -179,7 +175,7 @@ module.exports = {
     } else if (group === "warn") {
       const action = (args[1] || "").toLowerCase();
       if (action === "limit") {
-        response = await setWarnLimit(settings, Number.parseInt(args[2], 10));
+        response = await setWarnLimit(message.guild, settings, Number.parseInt(args[2], 10));
       } else if (action === "action") {
         response = await setWarnAction(message.guild, settings, args[2]);
       } else {
@@ -221,7 +217,7 @@ module.exports = {
     } else if (sub === "modrole-list") {
       response = listModRoles(interaction.guild, settings);
     } else if (sub === "warn-limit") {
-      response = await setWarnLimit(settings, interaction.options.getInteger("amount"));
+      response = await setWarnLimit(interaction.guild, settings, interaction.options.getInteger("amount"));
     } else if (sub === "warn-action") {
       response = await setWarnAction(interaction.guild, settings, interaction.options.getString("action"));
     } else if (sub === "punishment-add") {
@@ -258,7 +254,7 @@ function showStatus(guild, settings) {
     : "None (Discord permissions only)";
 
   const modlog = settings.modlog_channel ? `<#${settings.modlog_channel}>` : "Disabled";
-  const warnLine = `${settings.max_warn?.limit ?? 5} warnings → ${settings.max_warn?.action ?? "KICK"}`;
+  const warnLine = `${settings.max_warn?.limit ?? 10} warnings → ${settings.max_warn?.action ?? "TIMEOUT"}`;
   const escalationText = formatRules(settings.warn_escalation);
 
   const autoDeleteRules = Array.isArray(settings.channel_autodelete) ? settings.channel_autodelete : [];
@@ -317,11 +313,12 @@ async function modifyModRole(guild, role, action, settings) {
   return `${role.toString()} can no longer use moderation commands.`;
 }
 
-async function setWarnLimit(settings, limit) {
+async function setWarnLimit(guild, settings, limit) {
   if (!Number.isInteger(limit) || limit < 1) return "Max warnings must be a valid number greater than 0.";
   settings.max_warn.limit = limit;
+  settings.automod.strikes = limit;
   await settings.save();
-  return `Configuration saved! Maximum warnings is set to ${limit} (action: ${settings.max_warn.action}).`;
+  return `Configuration saved! Warning limit (manual warns + automod) is set to ${limit} (action: ${settings.max_warn.action}).`;
 }
 
 async function setWarnAction(guild, settings, action) {
@@ -334,8 +331,10 @@ async function setWarnAction(guild, settings, action) {
   if (permError) return permError;
 
   settings.max_warn.action = normalized;
+  settings.automod.action = normalized;
   await settings.save();
-  return `Configuration saved! Action at max warnings is set to ${normalized}.`;
+  await syncNativeAutomod(guild, settings).catch(() => {});
+  return `Configuration saved! Action at max warnings (manual warns + automod) is set to ${normalized}.`;
 }
 
 async function addPunishment(guild, settings, warnings, action, durationInput) {
@@ -389,12 +388,12 @@ async function clearPunishments(settings) {
   if (rules.length === 0) return "No custom escalation punishments are configured.";
   settings.warn_escalation = [];
   await settings.save();
-  return "Cleared custom escalation punishments. Default escalation rules will apply.";
+  return "Cleared custom escalation punishments. The shared max-warn limit/action will apply.";
 }
 
 function formatRules(rules) {
   if (!Array.isArray(rules) || rules.length === 0) {
-    return DEFAULT_ESCALATION.map((rule) => formatRule(rule, true)).join("\n");
+    return "None — the shared max-warn limit/action applies.";
   }
   return rules.map((rule) => formatRule(rule, false)).join("\n");
 }
@@ -409,10 +408,10 @@ function listPunishments(settings) {
   const isCustom = rules.length > 0;
   const header = isCustom
     ? "**Custom warning escalation punishments:**"
-    : "**Default warning escalation punishments** (no custom rules set):";
+    : "**Custom warning escalation punishments:**";
   const hint = isCustom
-    ? ""
-    : "\n> The `maxwarn` limit/action still applies on warning counts not listed above.";
+    ? "\n> The shared `maxwarn` limit/action also applies once the warning limit is reached."
+    : "\n> No custom rules set — the shared `maxwarn` limit/action applies to manual warns and automod.";
   return `${header}\n${formatRules(rules)}${hint}`;
 }
 
