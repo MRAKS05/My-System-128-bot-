@@ -520,7 +520,11 @@ module.exports = {
  */
 function resolveHub(guild, query) {
   if (!query) return null;
-  return guild.findMatchingVoiceChannels(query)[0] || null;
+  if (typeof query === "object" && query.id) query = query.id;
+  const value = String(query);
+  const byId = guild.channels.cache.get(value);
+  if (byId && byId.type === ChannelType.GuildVoice) return byId;
+  return guild.findMatchingVoiceChannels(value)[0] || null;
 }
 
 /**
@@ -529,7 +533,11 @@ function resolveHub(guild, query) {
  */
 function resolveCategory(guild, query) {
   if (!query) return null;
-  return guild.findMatchingChannels(query, [ChannelType.GuildCategory])[0] || null;
+  if (typeof query === "object" && query.id) query = query.id;
+  const value = String(query);
+  const byId = guild.channels.cache.get(value);
+  if (byId && byId.type === ChannelType.GuildCategory) return byId;
+  return guild.findMatchingChannels(value, [ChannelType.GuildCategory])[0] || null;
 }
 
 /**
@@ -538,7 +546,11 @@ function resolveCategory(guild, query) {
  */
 function resolveRole(guild, query) {
   if (!query) return null;
-  return guild.findMatchingRoles(query)[0] || null;
+  if (typeof query === "object" && query.id) query = query.id;
+  const value = String(query);
+  const byId = guild.roles.cache.get(value);
+  if (byId) return byId;
+  return guild.findMatchingRoles(value)[0] || null;
 }
 
 /**
