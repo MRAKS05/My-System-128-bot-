@@ -56,7 +56,7 @@ const EDIT_MODALS = {
   max_role_mentions: { title: "Max role mentions", label: "Max role mentions (0 disables, 0-50)" },
   anti_massmention: { title: "Mass mention threshold", label: "Mentions needed to trigger (0 disables)" },
   min_account_age_days: { title: "Min account age", label: "Minimum account age in days (0-365)" },
-  link_sensitivity: { title: "Link sensitivity", label: "low, medium, or high (strict allow-list)" },
+  link_sensitivity: { title: "Link sensitivity", label: "low, medium, or high (high adds heuristics)" },
   protected_roles: { title: "Protected roles", label: "Role mentions, IDs or names (comma-separated)" },
 };
 
@@ -101,7 +101,7 @@ function buildStatusEmbed(settings, guild) {
     `Sensitivity **${sensitivity}**`,
     `Allowed **${allowedCount}**`,
     `Filtered words **${splitCommaList(automod.badwords).length}**`,
-    sensitivity === "high" ? "Unlisted links **blocked**" : "Threat feeds **active**",
+    "Adult sites **blocked**",
   ].join("\n");
 
   const access = [

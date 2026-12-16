@@ -1,6 +1,6 @@
 const REFRESH_INTERVAL = 6 * 60 * 60 * 1000;
 const FAILURE_RETRY = 5 * 60 * 1000;
-const FETCH_TIMEOUT = 10 * 1000;
+const FETCH_TIMEOUT = 15 * 1000;
 
 const SOURCES = {
   discord_scam: {
@@ -18,18 +18,24 @@ const SOURCES = {
     url: "https://openphish.com/feed.txt",
     parse: parseUrlFeed,
   },
+  adult: {
+    label: "StevenBlack adult blocklist",
+    url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts",
+    parse: parseHostsFile,
+  },
 };
 
 const SENSITIVITY_SOURCES = {
-  low: ["discord_scam"],
-  medium: ["discord_scam", "yachts"],
-  high: ["discord_scam", "yachts", "openphish"],
+  low: ["discord_scam", "adult"],
+  medium: ["discord_scam", "yachts", "adult"],
+  high: ["discord_scam", "yachts", "openphish", "adult"],
 };
 
 const SOURCE_LABELS = {
   discord_scam: "Discord scam list",
   yachts: "Sinking Yachts phishing feed",
   openphish: "OpenPhish feed",
+  adult: "adult content blocklist",
   shortener: "link shortener",
   suspicious_host: "suspicious host",
 };
@@ -128,6 +134,22 @@ function parseUrlFeed(text) {
       if (host && host.includes(".")) set.add(host);
     } catch {
       const domain = normalizeDomain(value);
+      if (domain && domain.includes(".")) set.add(domain);
+    }
+  }
+  return set;
+}
+
+function parseHostsFile(text) {
+  const set = new Set();
+  const sinkholes = new Set(["0.0.0.0", "127.0.0.1", "::", "::1"]);
+  for (const line of String(text).split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 2 || !sinkholes.has(parts[0])) continue;
+    for (const entry of parts.slice(1)) {
+      const domain = normalizeDomain(entry);
       if (domain && domain.includes(".")) set.add(domain);
     }
   }

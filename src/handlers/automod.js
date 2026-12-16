@@ -218,7 +218,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
   }
 
-  // Anti links (threat lists + strict allow-list at high sensitivity)
+  // Anti links (online threat lists + adult filter, sensitivity controls sources/heuristics)
   if (automod.anti_links && content) {
     const allowedLinks = splitCommaList(automod.allowed_links)
       .map((entry) => normalizeDomain(entry))
@@ -234,7 +234,6 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       for (const domain of domains.slice(0, 10)) {
         const verdict = await ThreatLists.checkDomain(domain, sensitivity).catch(() => ({ malicious: false }));
         if (verdict.malicious) blocked.push(`\`${domain}\` (${verdict.reason || verdict.source})`);
-        else if (sensitivity === "high") blocked.push(`\`${domain}\` (not in allowed domains)`);
       }
       if (blocked.length) {
         fields.push({ name: "Blocked Link", value: blocked.join(", ").slice(0, 1024), inline: true });
