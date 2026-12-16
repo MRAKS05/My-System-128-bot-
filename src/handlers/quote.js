@@ -1,6 +1,7 @@
 const { ActionRowBuilder, StringSelectMenuBuilder, AttachmentBuilder } = require("discord.js");
 const FixedSizeMap = require("fixedsize-map");
 const { renderSource } = require("@helpers/quote/renderer");
+const { updateArchivedQuote } = require("@helpers/quote/archive");
 const { DEFAULTS } = require("@helpers/quote/options");
 const { getUser } = require("@schemas/User");
 const { error } = require("@helpers/Logger");
@@ -74,6 +75,7 @@ module.exports = {
         discriminator: session.owner.discriminator,
       },
       source: session.source,
+      archive: session.archive || null,
       message,
       client,
     });
@@ -174,6 +176,7 @@ async function renderSession(session, messageId, closeMenu) {
       attachments: [],
       components: closeMenu ? [] : buildComponents(),
     });
+    await updateArchivedQuote(session.client, session.archive, { buffer });
   } catch {
     if (!closeMenu) sessions.remove(messageId);
   }

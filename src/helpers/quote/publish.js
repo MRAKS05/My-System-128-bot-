@@ -1,6 +1,7 @@
 const { AttachmentBuilder, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { buildSource, renderSource } = require("./renderer");
+const { archiveQuote } = require("./archive");
 const { quoteHandler } = require("@src/handlers");
 
 /**
@@ -18,11 +19,24 @@ async function sendQuote(client, target, author, prefs, send) {
     const attachment = new AttachmentBuilder(buffer, { name: "quote.png" });
 
     const sent = await send({ files: [attachment], components: quoteHandler.buildComponents() });
-    if (sent) await quoteHandler.register(client, sent, { prefs, owner: author, source });
+    if (sent) {
+      const archive = await archiveQuote(target, author, { buffer, skipChannelId: sent.channelId });
+      await quoteHandler.register(client, sent, {
+        prefs,
+        owner: author,
+        source,
+        archive: archive ? { channelId: archive.channelId, messageId: archive.id } : null,
+      });
+    }
     return sent;
   } catch (ex) {
     client.logger?.error("quoteRender", ex);
-    return send({ embeds: [buildQuoteEmbed(target, author)] });
+    const fallback = buildQuoteEmbed(target, author);
+    const sent = await send(fallback);
+    if (sent) {
+      await archiveQuote(target, author, { embed: fallback.embeds[0], skipChannelId: sent.channelId });
+    }
+    return sent;
   }
 }
 

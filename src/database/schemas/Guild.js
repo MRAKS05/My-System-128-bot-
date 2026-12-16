@@ -78,6 +78,7 @@ const Schema = new mongoose.Schema({
       },
     ],
   },
+  quotes_channel_id: String,
   modlog_channel: String,
   msglog_channels: { type: [String], default: [] },
   mod_roles: { type: [String], default: [] },
