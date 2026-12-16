@@ -7,7 +7,7 @@ const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
-const { splitCommaList } = require("@helpers/AutomodParsing");
+const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
@@ -218,10 +218,10 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
   }
 
-  // Anti links (threat lists based on configured sensitivity)
+  // Anti links (threat lists + strict allow-list at high sensitivity)
   if (automod.anti_links && content) {
-    const allowedLinks = (automod.allowed_links || [])
-      .map((entry) => entry.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0])
+    const allowedLinks = splitCommaList(automod.allowed_links)
+      .map((entry) => normalizeDomain(entry))
       .filter(Boolean);
     const isAllowedHost = (host) => allowedLinks.some((allowed) => host === allowed || host.endsWith("." + allowed));
 
@@ -230,13 +230,14 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       const sensitivity = ["low", "medium", "high"].includes(automod.link_sensitivity)
         ? automod.link_sensitivity
         : "medium";
-      const malicious = [];
+      const blocked = [];
       for (const domain of domains.slice(0, 10)) {
         const verdict = await ThreatLists.checkDomain(domain, sensitivity).catch(() => ({ malicious: false }));
-        if (verdict.malicious) malicious.push(`\`${domain}\` (${verdict.reason || verdict.source})`);
+        if (verdict.malicious) blocked.push(`\`${domain}\` (${verdict.reason || verdict.source})`);
+        else if (sensitivity === "high") blocked.push(`\`${domain}\` (not in allowed domains)`);
       }
-      if (malicious.length) {
-        fields.push({ name: "Malicious Link", value: malicious.join(", ").slice(0, 1024), inline: true });
+      if (blocked.length) {
+        fields.push({ name: "Blocked Link", value: blocked.join(", ").slice(0, 1024), inline: true });
         shouldDelete = true;
         strikesTotal += 1;
       }

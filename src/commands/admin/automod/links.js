@@ -65,13 +65,13 @@ module.exports = {
         options: [
           {
             name: "level",
-            description: "low checks one scam list; high checks all lists plus risky-host heuristics",
+            description: "low/medium use threat feeds; high also blocks any link not in the allowed list",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: [
-              { name: "Low", value: "low" },
-              { name: "Medium", value: "medium" },
-              { name: "High", value: "high" },
+              { name: "Low — scam list only", value: "low" },
+              { name: "Medium — phishing feeds", value: "medium" },
+              { name: "High — strict allow-list", value: "high" },
             ],
           },
         ],
@@ -111,9 +111,11 @@ async function run(sub, value, settings) {
       .setAuthor({ name: `Automod · Allowed Domains (${domains.length})` })
       .setDescription(domains.map((domain) => `\`${domain}\``).join(", ").slice(0, 4000) || "No allowed domains configured.")
       .addFields({
-        name: "Threat-list sensitivity",
-        value: `\`${sensitivity}\` — sources: ${getSourceSummary(sensitivity).join(", ")}${
-          sensitivity === "high" ? " + risky-host heuristics" : ""
+        name: "Link sensitivity",
+        value: `\`${sensitivity}\` — ${
+          sensitivity === "high"
+            ? "all threat feeds, risky-host heuristics, and **any link not in the allowed list**"
+            : `threat feeds: ${getSourceSummary(sensitivity).join(", ")}`
         }`,
         inline: false,
       });
@@ -128,9 +130,11 @@ async function run(sub, value, settings) {
     const note = settings.automod.anti_links
       ? ""
       : "\nLink filtering is currently off — this setting will apply once `/autodelete links` is enabled.";
-    return `\`SYSTEM 128 // LINK POLICY UPDATED\` — sensitivity is now **${level}** (${getSourceSummary(
-      level
-    ).join(", ")}${level === "high" ? " + risky-host heuristics" : ""}).${note}`;
+    const detail =
+      level === "high"
+        ? "all threat feeds + risky-host heuristics + only allowed domains are permitted"
+        : `threat feeds: ${getSourceSummary(level).join(", ")}`;
+    return `\`SYSTEM 128 // LINK POLICY UPDATED\` — sensitivity is now **${level}** (${detail}).${note}`;
   }
 
   if (sub !== "add" && sub !== "remove") {

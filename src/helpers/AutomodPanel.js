@@ -13,7 +13,7 @@ const { EMBED_COLORS } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 const { applyAutomodPreset } = require("@helpers/AutomodPreset");
-const { resolveRoles } = require("@helpers/AutomodParsing");
+const { resolveRoles, splitCommaList } = require("@helpers/AutomodParsing");
 
 const TOGGLES = [
   { key: "anti_links", value: "links", label: "Anti-Links" },
@@ -56,7 +56,7 @@ const EDIT_MODALS = {
   max_role_mentions: { title: "Max role mentions", label: "Max role mentions (0 disables, 0-50)" },
   anti_massmention: { title: "Mass mention threshold", label: "Mentions needed to trigger (0 disables)" },
   min_account_age_days: { title: "Min account age", label: "Minimum account age in days (0-365)" },
-  link_sensitivity: { title: "Link sensitivity", label: "low, medium or high" },
+  link_sensitivity: { title: "Link sensitivity", label: "low, medium, or high (strict allow-list)" },
   protected_roles: { title: "Protected roles", label: "Role mentions, IDs or names (comma-separated)" },
 };
 
@@ -67,55 +67,85 @@ function buildStatusEmbed(settings, guild) {
   const { automod } = settings;
   const logChannel = settings.modlog_channel
     ? guild.channels.cache.get(settings.modlog_channel)?.toString() || `<#${settings.modlog_channel}> (missing)`
-    : "Not Configured";
+    : "Not configured";
   const warnLimit = settings.max_warn?.limit ?? automod.strikes ?? 10;
   const warnAction = settings.max_warn?.action || automod.action || "TIMEOUT";
   const allowedCount = (automod.allowed_links || []).length;
-  const nativePresets = automod.native_presets?.length ? automod.native_presets.join(", ") : "None";
-  const protectedRoles = (automod.protected_roles || []).map((id) => `<@&${id}>`).join(", ").slice(0, 1024) || "None";
+  const nativePresets = automod.native_presets?.length
+    ? automod.native_presets.join(", ").slice(0, 300)
+    : "None";
+  const sensitivity = automod.link_sensitivity || "medium";
+  const preset = automod.preset || "custom";
+  const check = (enabled) => (enabled ? "✅" : "❌");
+  const off = (value) => (value > 0 ? value : "Off");
 
-  const desc = [
-    `❯ **Preset**: ${automod.preset || "None"}`,
-    `❯ **Max Lines**: ${automod.max_lines || "Off"}`,
-    `❯ **Max Mentions**: ${automod.max_mentions || "Off"} users / ${automod.max_role_mentions || "Off"} roles`,
-    `❯ **Anti-Massmention**: ${automod.anti_massmention > 0 ? `${automod.anti_massmention}+ mentions` : "✕"}`,
-    `❯ **Anti-Attachment**: ${automod.anti_attachments ? "✓" : "✕"}`,
-    `❯ **Anti-Links**: ${automod.anti_links ? `✓ (sensitivity: ${automod.link_sensitivity || "medium"})` : "✕"}`,
-    `❯ **Anti-Invites**: ${automod.anti_invites ? "✓" : "✕"}`,
-    `❯ **Anti-Spam**: ${automod.anti_spam ? "✓" : "✕"}`,
-    `❯ **Anti-Ghostping**: ${automod.anti_ghostping ? "✓" : "✕"}`,
-    `❯ **Duplicates / Caps / Zalgo**: ${automod.duplicates ? "✓" : "✕"} / ${automod.caps ? "✓" : "✕"} / ${automod.zalgo ? "✓" : "✕"}`,
-    "",
-    "-# Use the menus and buttons below to change these settings directly.",
+  const protection = [
+    `${check(automod.anti_links)} Links`,
+    `${check(automod.anti_invites)} Invites`,
+    `${check(automod.anti_spam)} Spam`,
+    `${check(automod.anti_attachments)} Attachments`,
+    `${check(automod.anti_ghostping)} Ghostping`,
+    `${check(automod.duplicates)} Duplicates`,
+    `${check(automod.caps)} Caps`,
+    `${check(automod.zalgo)} Zalgo`,
   ].join("\n");
 
+  const limits = [
+    `Warn **${warnLimit}** → **${warnAction}**`,
+    `Lines **${off(automod.max_lines)}**`,
+    `Mentions **${off(automod.max_mentions)}** / **${off(automod.max_role_mentions)}**`,
+    `Mass ping **${automod.anti_massmention > 0 ? `${automod.anti_massmention}+` : "Off"}**`,
+  ].join("\n");
+
+  const linkPolicy = [
+    `Sensitivity **${sensitivity}**`,
+    `Allowed **${allowedCount}**`,
+    `Filtered words **${splitCommaList(automod.badwords).length}**`,
+    sensitivity === "high" ? "Unlisted links **blocked**" : "Threat feeds **active**",
+  ].join("\n");
+
+  const access = [
+    `Whitelist **${(automod.wh_channels || []).length}**`,
+    `Ignored **${(automod.ignored_roles || []).length}** / **${(automod.ignored_channels || []).length}**`,
+    `Protected roles **${(automod.protected_roles || []).length}**`,
+  ].join("\n");
+
+  const raidAge = [
+    `Raid **${automod.raid?.enabled ? `${automod.raid.joins} joins / ${automod.raid.window}s` : "Off"}**`,
+    `Min age **${automod.min_account_age_days || 0}d**`,
+    `Debug **${automod.debug ? "On" : "Off"}**`,
+  ].join("\n");
+
+  const color =
+    preset === "strict"
+      ? EMBED_COLORS.ERROR
+      : preset === "relaxed"
+      ? EMBED_COLORS.SUCCESS
+      : EMBED_COLORS.BOT_EMBED;
+
   const embed = new EmbedBuilder()
-    .setAuthor({ name: "Automod Configuration", iconURL: guild.iconURL() })
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setDescription(desc)
+    .setAuthor({ name: guild.name || "Automod", iconURL: guild.iconURL() })
+    .setTitle("🛡️ Automod Control")
+    .setColor(color)
+    .setThumbnail(guild.iconURL())
+    .setDescription(
+      `**Preset** \`${preset}\` · **Links** \`${sensitivity}\` · **Action** \`${warnAction}\` at \`${warnLimit}\`\n` +
+        "-# Toggle protection or edit settings directly below."
+    )
     .addFields(
-      { name: "Log Channel", value: logChannel, inline: true },
-      { name: "Warning Limit", value: String(warnLimit), inline: true },
-      { name: "Action", value: warnAction, inline: true },
-      { name: "Debug", value: automod.debug ? "✓" : "✕", inline: true },
-      { name: "Min Account Age", value: `${automod.min_account_age_days || 0} day(s)`, inline: true },
+      { name: "🛡️ Protection", value: protection, inline: true },
+      { name: "⚡ Limits", value: limits, inline: true },
+      { name: "🔗 Link policy", value: linkPolicy, inline: true },
+      { name: "🧩 Access", value: access, inline: true },
+      { name: "⏱️ Raid & age", value: raidAge, inline: true },
       {
-        name: "Anti-Raid",
-        value: automod.raid?.enabled ? `${automod.raid.joins} joins / ${automod.raid.window}s` : "✕",
-        inline: true,
-      },
-      { name: "Native Presets", value: nativePresets, inline: true },
-      { name: "Link Sensitivity", value: automod.link_sensitivity || "medium", inline: true },
-      { name: "Whitelisted Channels", value: String((automod.wh_channels || []).length), inline: true },
-      {
-        name: "Ignored Roles/Channels",
-        value: `${(automod.ignored_roles || []).length} / ${(automod.ignored_channels || []).length}`,
-        inline: true,
-      },
-      { name: "Filtered Words", value: String((automod.badwords || []).length), inline: true },
-      { name: "Allowed Domains", value: String(allowedCount), inline: true },
-      { name: "Protected Roles", value: protectedRoles, inline: false }
-    );
+        name: "📋 Logging & native",
+        value: `Log ${logChannel}\nNative **${nativePresets}**`,
+        inline: false,
+      }
+    )
+    .setFooter({ text: "System 128 · Automod", iconURL: guild.iconURL() })
+    .setTimestamp();
 
   return embed;
 }
@@ -144,7 +174,7 @@ function buildStatusPayload(settings, guild) {
   const toggleRow = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId("automod:menu:toggle")
-      .setPlaceholder("Toggle an automod feature...")
+      .setPlaceholder("Toggle protection modules...")
       .setMinValues(1)
       .setMaxValues(1)
       .addOptions(toggleOptions)
@@ -153,20 +183,23 @@ function buildStatusPayload(settings, guild) {
   const editRow = new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId("automod:menu:edit")
-      .setPlaceholder("Edit a limit, action or protected roles...")
+      .setPlaceholder("Edit limits, action, links or roles...")
       .setMinValues(1)
       .setMaxValues(1)
       .addOptions(editOptions)
   );
 
   const buttonRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId("automod:preset:relaxed").setLabel("Relaxed").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("automod:preset:relaxed")
+      .setLabel("🌿 Relaxed")
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId("automod:preset:recommended")
-      .setLabel("Recommended")
+      .setLabel("✨ Recommended")
       .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId("automod:preset:strict").setLabel("Strict").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("automod:refresh").setLabel("Refresh").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId("automod:preset:strict").setLabel("🔒 Strict").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId("automod:refresh").setLabel("🔄 Refresh").setStyle(ButtonStyle.Secondary)
   );
 
   return {
