@@ -3,8 +3,22 @@ const { PREFIX_COMMANDS, EMBED_COLORS } = require("@root/config");
 const { timeformat } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
 const { getSettings } = require("@schemas/Guild");
+const { canUseModerationCommand } = require("@helpers/ModRoles");
 
 const cooldownCache = new Map();
+
+/**
+ * Moderation commands may be used by members holding a configured moderator role
+ * @param {import("discord.js").GuildMember} member
+ * @param {import("discord.js").Guild} guild
+ * @param {import("@structures/Command")} cmd
+ */
+const MOD_ROLE_BLOCKED_PERMS = ["Administrator", "ManageGuild", "ManageRoles"];
+const isModerationRoleBypass = async (member, guild, cmd) => {
+  if (cmd.category !== "MODERATION") return false;
+  if ((cmd.userPermissions || []).some((perm) => MOD_ROLE_BLOCKED_PERMS.includes(perm))) return false;
+  return canUseModerationCommand(member, guild);
+};
 
 module.exports = {
   /**
@@ -44,7 +58,9 @@ module.exports = {
     // check user permissions
     if (cmd.userPermissions && cmd.userPermissions?.length > 0) {
       if (!message.channel.permissionsFor(message.member).has(cmd.userPermissions)) {
-        return message.safeReply(ResponseUI.missingUserPermissions(cmd.userPermissions));
+        if (!(await isModerationRoleBypass(message.member, message.guild, cmd))) {
+          return message.safeReply(ResponseUI.missingUserPermissions(cmd.userPermissions));
+        }
       }
     }
 
@@ -101,10 +117,12 @@ module.exports = {
     // user permissions
     if (interaction.member && cmd.userPermissions?.length > 0) {
       if (!interaction.member.permissions.has(cmd.userPermissions)) {
-        return interaction.reply({
-          content: ResponseUI.missingUserPermissions(cmd.userPermissions),
-          ephemeral: true,
-        });
+        if (!(await isModerationRoleBypass(interaction.member, interaction.guild, cmd))) {
+          return interaction.reply({
+            content: ResponseUI.missingUserPermissions(cmd.userPermissions),
+            ephemeral: true,
+          });
+        }
       }
     }
 

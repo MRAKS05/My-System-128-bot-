@@ -13,6 +13,7 @@ const { getMember } = require("@schemas/Member");
 const { addModLogToDb } = require("@schemas/ModLog");
 const { addTempBan, removeTempBan } = require("@schemas/TempBan");
 const { parseDuration, formatDuration } = require("@helpers/duration");
+const { hasModRole } = require("@helpers/ModRoles");
 
 const DEFAULT_TIMEOUT_HOURS = 24; //hours
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
@@ -163,7 +164,14 @@ module.exports = class ModUtils {
    */
   static async purgeMessages(issuer, channel, type, amount, argument) {
     if (!channel.permissionsFor(issuer).has(["ManageMessages", "ReadMessageHistory"])) {
-      return "MEMBER_PERM";
+      let hasModRoleAccess = false;
+      try {
+        const settings = await getSettings(issuer.guild);
+        hasModRoleAccess = hasModRole(issuer, settings);
+      } catch {
+        hasModRoleAccess = false;
+      }
+      if (!hasModRoleAccess) return "MEMBER_PERM";
     }
 
     if (!channel.permissionsFor(issuer.guild.members.me).has(["ManageMessages", "ReadMessageHistory"])) {

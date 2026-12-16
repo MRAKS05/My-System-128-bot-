@@ -5,6 +5,7 @@ const { addModAction } = require("@helpers/ModUtils");
 const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
+const { hasModRole } = require("@helpers/ModRoles");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
@@ -46,11 +47,14 @@ const hostOf = (url) => {
  * Check if the message needs to be moderated and has required permissions
  * @param {import('discord.js').Message} message
  */
-const shouldModerate = (message) => {
+const shouldModerate = (message, settings) => {
   const { member, guild, channel } = message;
 
   // Ignore if bot cannot delete channel messages
   if (!channel.permissionsFor(guild.members.me)?.has("ManageMessages")) return false;
+
+  // Ignore configured moderator roles
+  if (hasModRole(member, settings)) return false;
 
   // Ignore Possible Guild Moderators
   if (member.permissions.has(["KickMembers", "BanMembers", "ManageGuild"])) return false;
@@ -76,7 +80,7 @@ async function performAutomod(message, settings) {
   ) {
     return;
   }
-  if (!automod.debug && !shouldModerate(message)) return;
+  if (!automod.debug && !shouldModerate(message, settings)) return;
 
   const { channel, member, guild, content, author, mentions } = message;
 

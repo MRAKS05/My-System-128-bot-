@@ -5,6 +5,7 @@ const { logMessageCreate } = require("@helpers/LogUtils");
 const { getAfk, clearAfk, afkTimestamp, addPing, drainPings } = require("@helpers/Afk");
 const { parseCommand, isBotMentionOnly } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
+const { scheduleChannelAutoDelete } = require("@helpers/ChannelAutoDelete");
 
 const afkNoticeCooldown = new Map();
 const AFK_NOTICE_MS = 60 * 1000;
@@ -20,6 +21,7 @@ module.exports = async (client, message) => {
 
   // log every visible message, including bot output, then stop command processing for bots
   logMessageCreate(message, settings).catch(() => {});
+  scheduleChannelAutoDelete(message, settings);
   if (message.author.bot) return;
 
   // command handler

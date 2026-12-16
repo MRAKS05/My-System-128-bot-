@@ -80,6 +80,15 @@ const Schema = new mongoose.Schema({
   },
   modlog_channel: String,
   msglog_channels: { type: [String], default: [] },
+  mod_roles: { type: [String], default: [] },
+  channel_autodelete: [
+    {
+      _id: false,
+      channel_id: String,
+      interval: { type: Number, default: 60 },
+      target: { type: String, enum: ["HUMANS", "BOTS", "BOTH"], default: "BOTH" },
+    },
+  ],
   max_warn: {
     action: {
       type: String,
