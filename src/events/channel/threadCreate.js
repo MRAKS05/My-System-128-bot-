@@ -15,23 +15,27 @@ module.exports = async (client, thread) => {
   if (!config) return;
 
   let starter = await thread.fetchStarterMessage().catch(() => null);
-  for (let attempt = 0; !starter && attempt < 3; attempt++) {
+  for (let attempt = 0; !starter && attempt < 4; attempt++) {
     await client.wait(500).catch(() => {});
-    starter = await thread.fetchStarterMessage().catch(() => null);
+    starter =
+      (await thread.fetchStarterMessage().catch(() => null)) ||
+      (await thread.messages.fetch({ limit: 1 }).then((messages) => messages.first()).catch(() => null));
   }
-  if (!starter) starter = await thread.messages.fetch(thread.id).catch(() => null);
   if (!starter) return;
   if (starter.author?.bot) return;
 
   const result = await automodHandler.performAutomod(starter, settings).catch(() => null);
-  if (!result || result.skipped) return;
-  if (result.violated) return;
+  // Do not return on `skipped`: moderators/whitelisted channels skip automod checks,
+  // but slowmode and approval rules must still run for every new post in a managed forum.
+  if (result?.violated) return;
 
   if (config.slowmode > 0) {
     await thread.setRateLimitPerUser(config.slowmode, "Forum post default slowmode").catch(() => {});
   }
 
   if (config.require_approval) {
-    await holdPostForReview(thread, starter, config, settings).catch(() => {});
+    await holdPostForReview(thread, starter, config, settings).catch((ex) => {
+      client.logger?.error("threadCreate.holdPostForReview", ex);
+    });
   }
 };

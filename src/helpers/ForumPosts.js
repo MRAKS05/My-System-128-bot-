@@ -339,6 +339,11 @@ async function holdPostForReview(thread, starter, config, settings) {
 
   if (!reviewSent) {
     await thread.send({ embeds: [embed], components: [row] }).catch(() => {});
+  } else {
+    await sendThreadNotice(
+      thread,
+      systemLine("FORUM REVIEW", `new post held for approval — review panel sent to ${logChannel}.`)
+    );
   }
 
   await thread.setLocked(true, "Post pending review").catch(() => {});
@@ -377,8 +382,8 @@ async function unlockPost(thread, moderator, settings, reason) {
   return systemLine("POST UNLOCKED", `**${thread.name}** is open again.`);
 }
 
-async function archivePost(thread, moderator, settings, reason) {
-  await thread.setArchived(true, reason || "Post archived");
+async function archivePost(thread, moderator, settings, reason, options = {}) {
+  if (!options.deferArchive) await thread.setArchived(true, reason || "Post archived");
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -405,10 +410,10 @@ async function reopenPost(thread, moderator, settings, reason) {
   return systemLine("POST REOPENED", `**${thread.name}** restored to active.`);
 }
 
-async function closePost(thread, moderator, settings, reason) {
+async function closePost(thread, moderator, settings, reason, options = {}) {
   await ensureUnarchived(thread, "Post close");
   await thread.setLocked(true, reason || "Post closed").catch(() => {});
-  await thread.setArchived(true, reason || "Post closed");
+  if (!options.deferArchive) await thread.setArchived(true, reason || "Post closed");
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -486,7 +491,7 @@ async function removePostTag(thread, moderator, settings, tagInput) {
   return systemLine("POST TAGS", `**${tag.name}** removed.`);
 }
 
-async function approvePost(thread, moderator, settings, reason) {
+async function approvePost(thread, moderator, settings, reason, options = {}) {
   await ensureUnarchived(thread, "Post approved");
   const parent = getForumParent(thread);
   const config = getForumConfig(settings, thread.parentId) || {};
@@ -499,7 +504,9 @@ async function approvePost(thread, moderator, settings, reason) {
   await thread.setLocked(false, "Post approved").catch(() => {});
   await thread.setArchived(false, "Post approved").catch(() => {});
 
-  await sendThreadNotice(thread, `\`SYSTEM 128 // POST APPROVED\` — authorized by ${moderatorLabel(moderator)}.`);
+  if (options.announce !== false) {
+    await sendThreadNotice(thread, `\`SYSTEM 128 // POST APPROVED\` — authorized by ${moderatorLabel(moderator)}.`);
+  }
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -515,7 +522,7 @@ async function approvePost(thread, moderator, settings, reason) {
   return systemLine("POST APPROVED", `**${thread.name}** authorized.`);
 }
 
-async function rejectPost(thread, moderator, settings, reason) {
+async function rejectPost(thread, moderator, settings, reason, options = {}) {
   const finalReason = reason || "Post rejected";
   await ensureUnarchived(thread, "Post rejected");
   const parent = getForumParent(thread);
@@ -527,12 +534,14 @@ async function rejectPost(thread, moderator, settings, reason) {
   if (rejectedTag && !tags.includes(rejectedTag.id)) tags.push(rejectedTag.id);
   await thread.setAppliedTags([...new Set(tags)], "Post rejected").catch(() => {});
 
-  await sendThreadNotice(
-    thread,
-    `\`SYSTEM 128 // POST REJECTED\` — rejected by ${moderatorLabel(moderator)}: ${finalReason}`
-  );
+  if (options.announce !== false) {
+    await sendThreadNotice(
+      thread,
+      `\`SYSTEM 128 // POST REJECTED\` — rejected by ${moderatorLabel(moderator)}: ${finalReason}`
+    );
+  }
   await thread.setLocked(true, finalReason).catch(() => {});
-  await thread.setArchived(true, finalReason).catch(() => {});
+  if (!options.deferArchive) await thread.setArchived(true, finalReason).catch(() => {});
 
   await logPostAction({
     guild: thread.guild,
@@ -568,7 +577,7 @@ async function deletePost(thread, moderator, settings, reason) {
   return systemLine("POST DELETED", `**${name}** removed.`);
 }
 
-async function solvePost(thread, moderator, settings) {
+async function solvePost(thread, moderator, settings, options = {}) {
   const parent = getForumParent(thread);
   const config = getForumConfig(settings, thread.parentId);
   if (!config?.solved_tag)
@@ -579,12 +588,14 @@ async function solvePost(thread, moderator, settings) {
   const tags = [...(thread.appliedTags || [])].filter((id) => !pendingTag || id !== pendingTag.id);
   if (!tags.includes(solvedTag.id)) tags.push(solvedTag.id);
   await updateThreadTags(thread, () => tags, "Post marked solved");
-  await sendThreadNotice(
-    thread,
-    `\`SYSTEM 128 // POST SOLVED\` — closed by ${moderatorLabel(moderator)}.`
-  );
+  if (options.announce !== false) {
+    await sendThreadNotice(
+      thread,
+      `\`SYSTEM 128 // POST SOLVED\` — closed by ${moderatorLabel(moderator)}.`
+    );
+  }
   await thread.setLocked(true, "Post solved").catch(() => {});
-  await thread.setArchived(true, "Post solved").catch(() => {});
+  if (!options.deferArchive) await thread.setArchived(true, "Post solved").catch(() => {});
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -604,8 +615,20 @@ function formatForumConfig(config, guild) {
   const title = config.title_min > 0 || config.title_max > 0 ? `${config.title_min}-${config.title_max || "∞"}` : "OFF";
   const rules = { ...RULE_DEFAULTS, ...(config.rules || {}) };
   const enabledRules = RULE_KEYS.filter((key) => rules[key]).join(", ") || "none";
+  const anyActive =
+    config.enabled !== false &&
+    (enabledRules !== "none" ||
+      config.media_only ||
+      config.min_tags > 0 ||
+      config.require_approval ||
+      config.title_min > 0 ||
+      config.title_max > 0 ||
+      config.slowmode > 0 ||
+      config.auto_archive_hours > 0 ||
+      config.duplicate_posts);
   return [
     `**Channel:** ${label}${config.enabled === false ? " (disabled)" : ""}`,
+    `Status: ${anyActive ? "ACTIVE" : "IDLE — configured, but no checks/approval are enabled yet (new posts pass untouched)"}`,
     `Media only: ${config.media_only ? "ON — posts need an image/video/link" : "OFF"}`,
     `Min tags: ${config.min_tags > 0 ? `${config.min_tags} tag(s) required on new posts` : "OFF"}`,
     `Approval: ${config.require_approval ? "ON — new posts are held for moderator review" : "OFF"}`,

@@ -16,6 +16,10 @@ const REASON_OPTION = {
   required: false,
 };
 
+// These actions archive the thread. The reply must be sent first, otherwise sending
+// the confirmation message into the thread immediately unarchives it again.
+const ARCHIVE_ACTIONS = new Set(["archive", "close", "reject", "solved"]);
+
 /**
  * @type {import("@structures/Command")}
  */
@@ -199,6 +203,7 @@ module.exports = {
       if (!rest) return message.safeReply(`Provide a tag name or id: \`${data.prefix}post ${sub} <tag>\``);
     }
 
+    const deferArchive = ARCHIVE_ACTIONS.has(sub);
     const response = await runAction({
       sub,
       thread,
@@ -207,9 +212,12 @@ module.exports = {
       reason: rest || undefined,
       tagInput: rest || undefined,
       seconds: Number.parseInt(rest, 10),
+      deferArchive,
+      announce: false,
     });
 
     await message.safeReply(response);
+    if (deferArchive) await thread.setArchived(true, "Post moderated").catch(() => {});
   },
 
   async interactionRun(interaction, data) {
@@ -224,6 +232,7 @@ module.exports = {
     }
 
     const reason = interaction.options.getString("reason") || undefined;
+    const deferArchive = ARCHIVE_ACTIONS.has(sub);
     const response = await runAction({
       sub,
       thread,
@@ -232,9 +241,12 @@ module.exports = {
       reason,
       tagInput: interaction.options.getString("tag") || undefined,
       seconds: interaction.options.getInteger("seconds"),
+      deferArchive,
+      announce: true,
     });
 
     await interaction.followUp(response);
+    if (deferArchive) await thread.setArchived(true, "Post moderated").catch(() => {});
   },
 };
 
@@ -260,18 +272,29 @@ function buildDeleteConfirm(thread) {
   };
 }
 
-async function runAction({ sub, thread, member, settings, reason, tagInput, seconds }) {
+async function runAction({
+  sub,
+  thread,
+  member,
+  settings,
+  reason,
+  tagInput,
+  seconds,
+  deferArchive = false,
+  announce = true,
+}) {
+  const options = { deferArchive, announce };
   switch (sub) {
     case "lock":
       return ForumPosts.lockPost(thread, member, settings, reason);
     case "unlock":
       return ForumPosts.unlockPost(thread, member, settings, reason);
     case "archive":
-      return ForumPosts.archivePost(thread, member, settings, reason);
+      return ForumPosts.archivePost(thread, member, settings, reason, options);
     case "reopen":
       return ForumPosts.reopenPost(thread, member, settings, reason);
     case "close":
-      return ForumPosts.closePost(thread, member, settings, reason);
+      return ForumPosts.closePost(thread, member, settings, reason, options);
     case "pin":
       return ForumPosts.pinPost(thread, member, settings, true);
     case "unpin":
@@ -285,11 +308,11 @@ async function runAction({ sub, thread, member, settings, reason, tagInput, seco
     case "slowmode":
       return ForumPosts.setPostSlowmode(thread, member, settings, seconds);
     case "approve":
-      return ForumPosts.approvePost(thread, member, settings, reason);
+      return ForumPosts.approvePost(thread, member, settings, reason, options);
     case "reject":
-      return ForumPosts.rejectPost(thread, member, settings, reason);
+      return ForumPosts.rejectPost(thread, member, settings, reason, options);
     case "solved":
-      return ForumPosts.solvePost(thread, member, settings);
+      return ForumPosts.solvePost(thread, member, settings, options);
     case "warn":
       return warnPostAuthor(thread, member, reason);
     case "info":

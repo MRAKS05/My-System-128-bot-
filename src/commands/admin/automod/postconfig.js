@@ -559,7 +559,9 @@ async function addOrRemove(channel, settings, add) {
   return add
     ? ForumPosts.systemLine(
         "FORUM CONFIG",
-        `${channel} added. All rules are **OFF** by default; toggle them with \`postconfig rule\`, \`media\`, \`tags\`, \`approval\`, \`duplicates\` and view with \`postconfig list\`.`
+        `${channel} added — nothing is enforced yet. All checks and approval are **OFF** by default.\n` +
+          `Turn on what you want, for example: \`postconfig approval ${channel} on\`, \`postconfig rule ${channel} badwords on\`, \`postconfig duplicates ${channel} on\`, \`postconfig media ${channel} on\`.\n` +
+          `Run \`postconfig list\` to confirm the channel shows **ACTIVE** instead of **IDLE**.`
       )
     : ForumPosts.systemLine("FORUM CONFIG", `${channel} removed from forum post configuration.`);
 }
