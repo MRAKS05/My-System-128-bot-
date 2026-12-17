@@ -16,6 +16,77 @@ const CHOICES_TAG_FIELD = [
 
 const CHOICES_RULE = ForumPosts.RULE_KEYS.map((key) => ({ name: key, value: key }));
 
+const RULE_DESCRIPTIONS = {
+  badwords: "blocks configured bad words in the post title and starter message",
+  links: "blocks disallowed links using the global automod link policy",
+  invites: "blocks Discord invite links in the starter post",
+  spam: "blocks repeated characters / spam patterns",
+  attachments: "blocks any attachment on new forum posts",
+  duplicates: "blocks repeated message content within the same post",
+  caps: "blocks posts with excessive capital letters",
+  zalgo: "blocks posts with zalgo / corrupted text",
+  mentions: "blocks too many user/role mentions or mass mentions",
+  lines: "blocks posts with too many lines",
+};
+
+const RULE_LIST = ForumPosts.RULE_KEYS.map((key) => `- \`${key}\` — ${RULE_DESCRIPTIONS[key]}`).join("\n");
+
+const HELP_TEXT = [
+  "`SYSTEM 128 // POSTCONFIG HELP`",
+  "",
+  "Every forum channel has its own independent settings. Add a channel first; all rules start **OFF**.",
+  "",
+  "**Channel management**",
+  "- `add <channel>` — start managing this forum (all checks OFF)",
+  "- `remove <channel>` — stop managing this forum",
+  "- `enable <channel> <on|off>` — master switch for all forum-post handling on this channel",
+  "- `list` — show every configured forum and its current settings",
+  "",
+  "**Post rules**",
+  "- `media <channel> <on|off>` — require an image, video, or link in every new post",
+  "- `tags <channel> <min>` — require at least N existing forum tags on new posts (0 = off)",
+  "- `title <channel> <min> <max>` — require the post title to be between min and max characters (0 = off)",
+  "- `slowmode <channel> <seconds|off>` — set a default slowmode on newly created posts",
+  "- `autoclose <channel> <hours|off>` — auto-close posts after this many hours of inactivity",
+  "- `approval <channel> <on|off>` — hold new posts with a pending tag + lock until a moderator approves or rejects them",
+  "- `duplicates <channel> <on|off>` — block duplicate posts anywhere in this forum (checks ALL active and archived posts by title or starter message)",
+  "- `tag <channel> <pending|approved|rejected|solved> <tag|off>` — choose which forum tag is used for each state",
+  "",
+  "**Automod rule toggles (checked on new posts only; OFF by default)**",
+  RULE_LIST,
+  "- `rules <channel>` — show the ON/OFF state and meaning of each rule",
+  "- `rule <channel> <rule> <on|off>` — turn one rule on or off",
+  "",
+  "Examples:",
+  "`postconfig add #media`",
+  "`postconfig media #media on`",
+  "`postconfig rule #media badwords on`",
+  "`postconfig duplicates #media on`",
+].join("\n");
+
+const SETTING_NOTES = {
+  enabled: (v) =>
+    v ? "forum post handling is now active for this channel" : "forum post handling is now paused for this channel",
+  media_only: (v) =>
+    v ? "new posts must include an image, video, or link" : "new posts no longer require media",
+  min_tags: (v) => (v > 0 ? `new posts now need at least ${v} tag(s)` : "tag requirement is now off"),
+  title_min: (v, extras) =>
+    v > 0 || extras.title_max > 0
+      ? `new post titles must be ${v}-${extras.title_max || "∞"} characters`
+      : "title length limits are now off",
+  require_approval: (v) =>
+    v
+      ? "new posts will be locked and held for moderator approval using the Approve/Reject buttons"
+      : "new posts are no longer held for approval",
+  slowmode: (v) => (v > 0 ? `new posts will start with a ${v}s slowmode` : "default post slowmode is now off"),
+  auto_archive_hours: (v) =>
+    v > 0 ? `inactive posts will be auto-closed after ${v} hour(s)` : "auto-close on inactivity is now off",
+  duplicate_posts: (v) =>
+    v
+      ? "duplicate-post detection is ON: every new post is compared (title and starter text) against ALL active and archived posts in this forum"
+      : "duplicate-post detection is now OFF",
+};
+
 const CHANNEL_OPTION = {
   name: "channel",
   description: "forum or media channel",
@@ -35,24 +106,24 @@ module.exports = {
   command: {
     enabled: true,
     aliases: ["forumconfig", "postcfg"],
-    minArgsCount: 1,
+    minArgsCount: 0,
     usage: "<subcommand> [args]",
     subcommands: [
-      { trigger: "list", description: "list configured forum channels" },
-      { trigger: "add <channel>", description: "manage a forum channel (all rules start off)" },
+      { trigger: "help", description: "explain every postconfig setting with examples" },
+      { trigger: "list", description: "list configured forum channels and their current settings" },
+      { trigger: "add <channel>", description: "start managing a forum channel (all rules start OFF)" },
       { trigger: "remove <channel>", description: "stop managing a forum channel" },
-      { trigger: "enable <channel> <on|off>", description: "enable or disable the forum post system for a channel" },
-      { trigger: "media <channel> <on|off>", description: "require media (image/video/link) in new posts" },
-      { trigger: "tags <channel> <min>", description: "require at least N tags on new posts (0 disables)" },
-      { trigger: "approval <channel> <on|off>", description: "hold new posts for moderator approval" },
-      { trigger: "tag <channel> <pending|approved|rejected|solved> <tag|off>", description: "set a review/solved tag by name or id" },
-      { trigger: "title <channel> <min> <max>", description: "set title length limits (0 disables)" },
-      { trigger: "slowmode <channel> <seconds|off>", description: "set default slowmode on new posts" },
-      { trigger: "autoclose <channel> <hours|off>", description: "auto-close posts after inactivity" },
-      { trigger: "rule <channel> <rule> <on|off>", description: "toggle a forum post automod rule" },
-      { trigger: "rules <channel>", description: "list the forum post automod rules for a channel" },
-      { trigger: "duplicates <channel> <on|off>", description: "toggle duplicate post detection for a channel" },
-      { trigger: "duplicatewindow <channel> <hours>", description: "set duplicate post lookback window (0 = all time)" },
+      { trigger: "enable <channel> <on|off>", description: "master switch: pause or resume all forum-post handling for a channel" },
+      { trigger: "media <channel> <on|off>", description: "require an image, video, or link in every new post" },
+      { trigger: "tags <channel> <min>", description: "require at least N forum tags on new posts (0 = off)" },
+      { trigger: "approval <channel> <on|off>", description: "hold new posts locked with a pending tag until a mod approves/rejects" },
+      { trigger: "tag <channel> <pending|approved|rejected|solved> <tag|off>", description: "choose which forum tag is applied for each post state" },
+      { trigger: "title <channel> <min> <max>", description: "set allowed title length range in characters (0 = off)" },
+      { trigger: "slowmode <channel> <seconds|off>", description: "set default slowmode applied to newly created posts" },
+      { trigger: "autoclose <channel> <hours|off>", description: "auto-close posts after N hours of inactivity" },
+      { trigger: "rule <channel> <rule> <on|off>", description: "toggle one automod rule for new posts (see `rules`)" },
+      { trigger: "rules <channel>", description: "show each automod rule's ON/OFF state and what it checks" },
+      { trigger: "duplicates <channel> <on|off>", description: "block duplicate posts anywhere in the channel (whole forum scan)" },
     ],
   },
   slashCommand: {
@@ -60,13 +131,18 @@ module.exports = {
     ephemeral: true,
     options: [
       {
+        name: "help",
+        description: "explain every postconfig setting and show examples",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
         name: "list",
-        description: "list configured forum channels",
+        description: "show every configured forum channel and its current settings",
         type: ApplicationCommandOptionType.Subcommand,
       },
       {
         name: "add",
-        description: "manage a forum channel (all rules start off)",
+        description: "start managing a forum channel (all rules start OFF)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [CHANNEL_OPTION],
       },
@@ -78,13 +154,13 @@ module.exports = {
       },
       {
         name: "enable",
-        description: "enable or disable the forum post system for a channel",
+        description: "master switch: pause or resume all forum-post handling for this channel",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "status",
-            description: "ON or OFF",
+            description: "ON = enable forum post handling, OFF = pause it",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
@@ -93,13 +169,13 @@ module.exports = {
       },
       {
         name: "media",
-        description: "require media in new posts",
+        description: "require an image, video, or link in every new post",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "status",
-            description: "ON or OFF",
+            description: "ON = posts without media are removed, OFF = no media requirement",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
@@ -108,13 +184,13 @@ module.exports = {
       },
       {
         name: "tags",
-        description: "require a minimum number of tags on new posts",
+        description: "require at least N forum tags on new posts (0 = off)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "min",
-            description: "minimum applied tags (0 disables)",
+            description: "minimum number of applied tags required (0 = off)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             min_value: 0,
@@ -124,13 +200,13 @@ module.exports = {
       },
       {
         name: "approval",
-        description: "hold new posts for moderator approval",
+        description: "hold new posts locked with a pending tag until a mod approves or rejects them",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "status",
-            description: "ON or OFF",
+            description: "ON = hold new posts for review, OFF = publish immediately",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
@@ -139,20 +215,20 @@ module.exports = {
       },
       {
         name: "tag",
-        description: "set a review or solved tag for this forum",
+        description: "choose which existing forum tag is used for pending/approved/rejected/solved posts",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "field",
-            description: "which tag to set",
+            description: "which post state this tag is for",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_TAG_FIELD,
           },
           {
             name: "tag",
-            description: "tag name or id, or off to clear",
+            description: "forum tag name or ID, or off to clear",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -160,13 +236,13 @@ module.exports = {
       },
       {
         name: "title",
-        description: "set title length limits for new posts",
+        description: "set allowed title length range in characters (0 = off)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "min",
-            description: "minimum title length (0 disables)",
+            description: "minimum title length (0 = no minimum)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             min_value: 0,
@@ -174,7 +250,7 @@ module.exports = {
           },
           {
             name: "max",
-            description: "maximum title length (0 disables)",
+            description: "maximum title length (0 = no maximum)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             min_value: 0,
@@ -184,13 +260,13 @@ module.exports = {
       },
       {
         name: "slowmode",
-        description: "set default slowmode on new posts",
+        description: "set the default slowmode applied to newly created posts",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "seconds",
-            description: "slowmode in seconds (0 disables, max 21600)",
+            description: "slowmode in seconds (0 = off, max 21600)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             min_value: 0,
@@ -200,13 +276,13 @@ module.exports = {
       },
       {
         name: "autoclose",
-        description: "auto-close posts after inactivity",
+        description: "auto-close posts after N hours of inactivity",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "hours",
-            description: "inactivity hours before close (0 disables)",
+            description: "hours of inactivity before closing (0 = off)",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             min_value: 0,
@@ -216,20 +292,20 @@ module.exports = {
       },
       {
         name: "rule",
-        description: "toggle a forum post automod rule for a channel",
+        description: "toggle one automod rule on new posts for this channel",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "rule",
-            description: "rule to toggle",
+            description: "rule: badwords, links, invites, spam, attachments, duplicates, caps, zalgo, mentions, lines",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_RULE,
           },
           {
             name: "status",
-            description: "ON or OFF",
+            description: "ON = enforce this rule, OFF = ignore it",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
@@ -238,38 +314,22 @@ module.exports = {
       },
       {
         name: "rules",
-        description: "list automod rule toggles for a channel",
+        description: "show each automod rule's ON/OFF state and what it checks",
         type: ApplicationCommandOptionType.Subcommand,
         options: [CHANNEL_OPTION],
       },
       {
         name: "duplicates",
-        description: "toggle duplicate post detection for a channel",
+        description: "block duplicate posts anywhere in the channel (scans all active + archived posts)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "status",
-            description: "ON or OFF",
+            description: "ON = block posts matching any existing post title/starter text, OFF = allow",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
-          },
-        ],
-      },
-      {
-        name: "duplicatewindow",
-        description: "set duplicate post lookback window",
-        type: ApplicationCommandOptionType.Subcommand,
-        options: [
-          CHANNEL_OPTION,
-          {
-            name: "hours",
-            description: "lookback hours (0 = all time, max 8760)",
-            type: ApplicationCommandOptionType.Integer,
-            required: true,
-            min_value: 0,
-            max_value: 8760,
           },
         ],
       },
@@ -281,7 +341,9 @@ module.exports = {
     const settings = data.settings;
     let response;
 
-    if (sub === "list") {
+    if (!sub || sub === "help") {
+      response = HELP_TEXT.slice(0, 1950);
+    } else if (sub === "list") {
       response = listConfigs(message.guild, settings);
     } else if (sub === "add" || sub === "remove") {
       const raw = args.slice(1).join(" ").trim();
@@ -371,18 +433,11 @@ module.exports = {
       const boolValue = parseOnOff(args[2]);
       if (boolValue === null) return message.safeReply("Status must be `on` or `off`.");
       response = await editConfig(resolved.found[0], settings, "duplicate_posts", boolValue);
-    } else if (sub === "duplicatewindow") {
-      if (args.length < 3)
-        return message.safeReply(`Usage: \`${data.prefix}postconfig duplicatewindow <channel> <hours>\``);
-      const resolved = resolveChannels(message.guild, args[1], ForumPosts.FORUM_TYPES);
-      if (!resolved.found.length) return message.safeReply(`No forum channel found matching: ${args[1]}`);
-      const hours = String(args[2]).toLowerCase() === "off" ? 0 : Number.parseInt(args[2], 10);
-      if (!Number.isInteger(hours) || hours < 0 || hours > 8760)
-        return message.safeReply("Window must be hours between 0 and 8760 (0 = all time).");
-      response = await editConfig(resolved.found[0], settings, "duplicate_window_hours", hours);
     } else {
-      response =
-        "Unknown subcommand. Use `list`, `add`, `remove`, `enable`, `media`, `tags`, `approval`, `tag`, `title`, `slowmode`, `autoclose`, `rule`, `rules`, `duplicates` or `duplicatewindow`.";
+      response = ForumPosts.systemLine(
+        "FORUM CONFIG",
+        "unknown subcommand. Run `postconfig help` to see every setting and what it does."
+      );
     }
 
     await message.safeReply(response);
@@ -393,7 +448,9 @@ module.exports = {
     const settings = data.settings;
     let response;
 
-    if (sub === "list") {
+    if (sub === "help") {
+      response = HELP_TEXT.slice(0, 1950);
+    } else if (sub === "list") {
       response = listConfigs(interaction.guild, settings);
     } else if (sub === "add" || sub === "remove") {
       response = await addOrRemove(interaction.options.getChannel("channel"), settings, sub === "add");
@@ -453,15 +510,11 @@ module.exports = {
         "duplicate_posts",
         interaction.options.getString("status") === "ON"
       );
-    } else if (sub === "duplicatewindow") {
-      response = await editConfig(
-        interaction.options.getChannel("channel"),
-        settings,
-        "duplicate_window_hours",
-        interaction.options.getInteger("hours")
-      );
     } else {
-      response = "Unknown subcommand.";
+      response = ForumPosts.systemLine(
+        "FORUM CONFIG",
+        "unknown subcommand. Run `postconfig help` to see every setting and what it does."
+      );
     }
 
     await interaction.followUp(response);
@@ -520,37 +573,46 @@ async function editConfig(channel, settings, field, value, extras = {}) {
   for (const [key, extraValue] of Object.entries(extras)) entry[key] = extraValue;
   settings.markModified("automod.forum_posts");
   await settings.save();
-  return ForumPosts.systemLine("FORUM CONFIG", `updated \`${field}\` for ${channel}.`);
+  const note = SETTING_NOTES[field] ? SETTING_NOTES[field](value, extras) : `updated \`${field}\``;
+  return ForumPosts.systemLine("FORUM CONFIG", `${channel}: ${note}.`);
 }
 
 async function editRule(channel, settings, rule, value) {
   if (!channel || !ForumPosts.isForumChannel(channel)) return "Please select a Forum or Media channel.";
   const entry = settings.automod.forum_posts?.find((item) => item.channel_id === channel.id);
-  if (!entry) return `${channel} is not configured. Run \`postconfig add ${channel}\` first.`;
+  if (!entry)
+    return ForumPosts.systemLine("FORUM CONFIG", `${channel} is not configured. Run \`postconfig add ${channel}\` first.`);
   if (!ForumPosts.RULE_KEYS.includes(rule)) {
-    return `Unknown rule. Available: ${ForumPosts.RULE_KEYS.map((key) => `\`${key}\``).join(", ")}`;
+    return ForumPosts.systemLine(
+      "FORUM CONFIG",
+      `unknown rule. Available: ${ForumPosts.RULE_KEYS.map((key) => `\`${key}\``).join(", ")}`
+    );
   }
   if (!entry.rules) entry.rules = { ...ForumPosts.RULE_DEFAULTS };
   entry.rules[rule] = value;
   settings.markModified("automod.forum_posts");
   await settings.save();
-  return ForumPosts.systemLine("FORUM RULE UPDATED", `${channel} → \`${rule}\` is now **${value ? "ON" : "OFF"}**.`);
+  return ForumPosts.systemLine(
+    "FORUM RULE UPDATED",
+    `${channel} → \`${rule}\` is now **${value ? "ON" : "OFF"}** (${RULE_DESCRIPTIONS[rule]}).`
+  );
 }
 
 async function showRules(channel, settings) {
   if (!channel || !ForumPosts.isForumChannel(channel)) return "Please select a Forum or Media channel.";
   const entry = settings.automod.forum_posts?.find((item) => item.channel_id === channel.id);
-  if (!entry) return `${channel} is not configured. Run \`postconfig add ${channel}\` first.`;
+  if (!entry)
+    return ForumPosts.systemLine("FORUM CONFIG", `${channel} is not configured. Run \`postconfig add ${channel}\` first.`);
   const plain = typeof entry.toObject === "function" ? entry.toObject() : entry;
   const rules = { ...ForumPosts.RULE_DEFAULTS, ...(plain.rules || {}) };
-  const lines = ForumPosts.RULE_KEYS.map((key) => `- ${key}: ${rules[key] ? "ON" : "OFF"}`);
+  const lines = ForumPosts.RULE_KEYS.map(
+    (key) => `- ${rules[key] ? "ON" : "OFF"} \`${key}\` — ${RULE_DESCRIPTIONS[key]}`
+  );
   return (
     `\`SYSTEM 128 // FORUM RULES\` — ${channel}\n` +
-    `Duplicate posts: ${plain.duplicate_posts ? "ON" : "OFF"} (window: ${
-      Number(plain.duplicate_window_hours ?? 24) > 0 ? `${plain.duplicate_window_hours}h` : "all time"
-    })\n` +
+    `Duplicate posts: ${plain.duplicate_posts ? "ON — blocks matching title/starter text anywhere in this forum (all active + archived posts)" : "OFF"}\n` +
     lines.join("\n")
-  );
+  ).slice(0, 1950);
 }
 
 async function editTag(channel, settings, field, rawTag) {

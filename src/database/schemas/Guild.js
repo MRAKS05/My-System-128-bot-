@@ -82,7 +82,6 @@ const Schema = new mongoose.Schema({
         slowmode: { type: Number, default: 0 },
         auto_archive_hours: { type: Number, default: 0 },
         duplicate_posts: { type: Boolean, default: false },
-        duplicate_window_hours: { type: Number, default: 24 },
         rules: {
           badwords: { type: Boolean, default: false },
           links: { type: Boolean, default: false },

@@ -42,7 +42,6 @@ const CONFIG_DEFAULTS = {
   slowmode: 0,
   auto_archive_hours: 0,
   duplicate_posts: false,
-  duplicate_window_hours: 24,
   rules: { ...RULE_DEFAULTS },
 };
 
@@ -119,6 +118,7 @@ function normalizeForumText(text) {
 
 /**
  * Find an existing active/archived forum post with the same normalized title or starter content.
+ * Scans the whole forum by default (all active and archived posts).
  * @param {import("discord.js").ThreadChannel} thread
  * @param {object} config
  */
@@ -126,45 +126,62 @@ async function findDuplicateForumPost(thread, config) {
   const parent = getForumParent(thread);
   if (!parent) return null;
 
-  const windowHours = Number(config.duplicate_window_hours ?? 24);
-  const cutoff = windowHours > 0 ? Date.now() - windowHours * 60 * 60 * 1000 : 0;
   const candidates = new Map();
+  const addCandidate = (candidate) => {
+    if (!candidate || candidate.parentId !== parent.id || candidate.id === thread.id) return;
+    candidates.set(candidate.id, candidate);
+  };
 
   const active = await thread.guild.fetchActiveThreads().catch(() => null);
   if (active?.threads) {
-    for (const candidate of active.threads.values()) {
-      if (candidate.parentId !== parent.id || candidate.id === thread.id) continue;
-      if ((candidate.createdTimestamp || 0) < cutoff) continue;
-      candidates.set(candidate.id, candidate);
+    for (const candidate of active.threads.values()) addCandidate(candidate);
+  }
+
+  // Walk every archived page so duplicate detection covers the whole forum, not just the latest page.
+  if (parent.threads?.fetchArchived) {
+    let before;
+    for (let page = 0; page < 500; page++) {
+      const archived = await parent.threads.fetchArchived({ limit: 100, before }).catch(() => null);
+      if (!archived?.threads?.size) break;
+
+      let oldestArchive = null;
+      let added = 0;
+      for (const candidate of archived.threads.values()) {
+        addCandidate(candidate);
+        added += 1;
+        const timestamp = candidate.archiveTimestamp || null;
+        if (timestamp && (oldestArchive === null || timestamp < oldestArchive)) oldestArchive = timestamp;
+      }
+
+      if (archived.threads.size < 100) break;
+      if (!oldestArchive) break;
+      const nextBefore = new Date(oldestArchive);
+      if (before && nextBefore.getTime() >= before.getTime()) break;
+      before = nextBefore;
+      if (added === 0) break;
     }
   }
 
-  const archived = await parent.threads?.fetchArchived?.({ limit: 100 }).catch(() => null);
-  if (archived?.threads) {
-    for (const candidate of archived.threads.values()) {
-      if (candidate.parentId !== parent.id || candidate.id === thread.id) continue;
-      if ((candidate.createdTimestamp || 0) < cutoff) continue;
-      candidates.set(candidate.id, candidate);
-    }
-  }
-
-  const recent = [...candidates.values()]
-    .sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0))
-    .slice(0, 50);
-  if (!recent.length) return null;
+  const all = [...candidates.values()].sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
+  if (!all.length) return null;
 
   const newTitle = normalizeForumText(thread.name);
   const newStarter = await thread.fetchStarterMessage().catch(() => null);
   const newContent = normalizeForumText(newStarter?.content || "");
 
-  for (const candidate of recent) {
+  for (const candidate of all) {
     if (newTitle && normalizeForumText(candidate.name) === newTitle) return candidate;
   }
 
   if (newContent.length >= 10) {
-    for (const candidate of recent) {
-      const starter = await candidate.fetchStarterMessage().catch(() => null);
-      if (normalizeForumText(starter?.content || "") === newContent) return candidate;
+    // Fetch starter messages in small batches until a content match is found.
+    for (let index = 0; index < all.length; index += 10) {
+      const batch = all.slice(index, index + 10);
+      const starters = await Promise.all(batch.map((candidate) => candidate.fetchStarterMessage().catch(() => null)));
+      for (let offset = 0; offset < batch.length; offset++) {
+        const starter = starters[offset];
+        if (normalizeForumText(starter?.content || "") === newContent) return batch[offset];
+      }
     }
   }
 
@@ -587,16 +604,15 @@ function formatForumConfig(config, guild) {
   const title = config.title_min > 0 || config.title_max > 0 ? `${config.title_min}-${config.title_max || "∞"}` : "OFF";
   const rules = { ...RULE_DEFAULTS, ...(config.rules || {}) };
   const enabledRules = RULE_KEYS.filter((key) => rules[key]).join(", ") || "none";
-  const window = Number(config.duplicate_window_hours ?? 24);
   return [
     `**Channel:** ${label}${config.enabled === false ? " (disabled)" : ""}`,
-    `Media only: ${config.media_only ? "ON" : "OFF"}`,
-    `Min tags: ${config.min_tags > 0 ? config.min_tags : "OFF"}`,
-    `Approval: ${config.require_approval ? "ON" : "OFF"}`,
-    `Title length: ${title}`,
-    `Slowmode: ${config.slowmode > 0 ? `${config.slowmode}s` : "OFF"}`,
-    `Auto-close: ${config.auto_archive_hours > 0 ? `${config.auto_archive_hours}h` : "OFF"}`,
-    `Duplicate posts: ${config.duplicate_posts ? `ON (window ${window > 0 ? `${window}h` : "all time"})` : "OFF"}`,
+    `Media only: ${config.media_only ? "ON — posts need an image/video/link" : "OFF"}`,
+    `Min tags: ${config.min_tags > 0 ? `${config.min_tags} tag(s) required on new posts` : "OFF"}`,
+    `Approval: ${config.require_approval ? "ON — new posts are held for moderator review" : "OFF"}`,
+    `Title length: ${title === "OFF" ? "OFF" : `${title} characters`}`,
+    `Slowmode: ${config.slowmode > 0 ? `${config.slowmode}s on new posts` : "OFF"}`,
+    `Auto-close: ${config.auto_archive_hours > 0 ? `close after ${config.auto_archive_hours}h of inactivity` : "OFF"}`,
+    `Duplicate posts: ${config.duplicate_posts ? "ON — scans the whole forum (all active + archived posts) and blocks matching title or starter text" : "OFF"}`,
     `Rules: ${enabledRules}`,
     `Tags: pending=${getTagName(parent, config.pending_tag)}, approved=${getTagName(parent, config.approved_tag)}, rejected=${getTagName(parent, config.rejected_tag)}, solved=${getTagName(parent, config.solved_tag)}`,
   ].join("\n");
