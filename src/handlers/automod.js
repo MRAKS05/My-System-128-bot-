@@ -263,23 +263,21 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     // Repeated link spammed across multiple channels
     if (containsLink(content)) {
       const key = author.id + "|" + message.guildId;
-      if (antispamCache.has(key)) {
-        const antispamInfo = antispamCache.get(key);
-        if (
-          antispamInfo.channelId !== message.channelId &&
-          antispamInfo.content === content &&
-          Date.now() - antispamInfo.timestamp < MESSAGE_SPAM_THRESHOLD
-        ) {
-          fields.push({ name: "AntiSpam Detection", value: "✓", inline: true });
-          spamDetected = true;
-        }
-      } else {
-        antispamCache.set(key, {
-          channelId: message.channelId,
-          content,
-          timestamp: Date.now(),
-        });
+      const antispamInfo = antispamCache.get(key);
+      if (
+        antispamInfo &&
+        antispamInfo.channelId !== message.channelId &&
+        antispamInfo.content === content &&
+        Date.now() - antispamInfo.timestamp < MESSAGE_SPAM_THRESHOLD
+      ) {
+        fields.push({ name: "AntiSpam Detection", value: "✓", inline: true });
+        spamDetected = true;
       }
+      antispamCache.set(key, {
+        channelId: message.channelId,
+        content,
+        timestamp: Date.now(),
+      });
     }
 
     if (spamDetected) {

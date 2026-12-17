@@ -120,9 +120,7 @@ module.exports = class Utils {
    * @param {Date} dt1
    */
   static diffHours(dt2, dt1) {
-    let diff = (dt2.getTime() - dt1.getTime()) / 1000;
-    diff /= 60 * 60;
-    return Math.abs(Math.round(diff));
+    return (dt2.getTime() - dt1.getTime()) / (60 * 60 * 1000);
   }
 
   /**
@@ -130,16 +128,20 @@ module.exports = class Utils {
    * @param {number} timeInSeconds
    */
   static timeformat(timeInSeconds) {
-    const days = Math.floor((timeInSeconds % 31536000) / 86400);
-    const hours = Math.floor((timeInSeconds % 86400) / 3600);
-    const minutes = Math.floor((timeInSeconds % 3600) / 60);
-    const seconds = Math.round(timeInSeconds % 60);
-    return (
-      (days > 0 ? `${days} days, ` : "") +
-      (hours > 0 ? `${hours} hours, ` : "") +
-      (minutes > 0 ? `${minutes} minutes, ` : "") +
-      (seconds > 0 ? `${seconds} seconds` : "")
-    );
+    const total = Math.max(0, Math.floor(Number(timeInSeconds) || 0));
+    if (total === 0) return "0 seconds";
+
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+
+    const parts = [];
+    if (days > 0) parts.push(`${days} day${days === 1 ? "" : "s"}`);
+    if (hours > 0) parts.push(`${hours} hour${hours === 1 ? "" : "s"}`);
+    if (minutes > 0) parts.push(`${minutes} minute${minutes === 1 ? "" : "s"}`);
+    if (seconds > 0) parts.push(`${seconds} second${seconds === 1 ? "" : "s"}`);
+    return parts.join(", ");
   }
 
   /**
@@ -160,9 +162,8 @@ module.exports = class Utils {
    * @param {Date} timeUntil
    */
   static getRemainingTime(timeUntil) {
-    const seconds = Math.abs((timeUntil - new Date()) / 1000);
-    const time = Utils.timeformat(seconds);
-    return time;
+    const seconds = Math.max(0, Math.floor((new Date(timeUntil).getTime() - Date.now()) / 1000));
+    return Utils.timeformat(seconds);
   }
 
   /**

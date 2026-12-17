@@ -173,7 +173,7 @@ async function handleTicketOpen(interaction) {
 
   // limit check
   const existing = getTicketChannels(guild).size;
-  if (existing > settings.ticket.limit) return interaction.followUp("There are too many open tickets. Try again later");
+  if (existing >= settings.ticket.limit) return interaction.followUp("There are too many open tickets. Try again later");
 
   // check categories
   let catName = null;

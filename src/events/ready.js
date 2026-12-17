@@ -62,6 +62,7 @@ module.exports = async (client) => {
     }
   }
 
+  await counterHandler.updateCounterChannels(client);
   setInterval(() => counterHandler.updateCounterChannels(client), 10 * 60 * 1000);
 
   // Reconcile temporary voice rooms and panels

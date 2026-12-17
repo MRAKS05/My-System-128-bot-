@@ -1,7 +1,7 @@
 const { EmbedBuilder } = require("discord.js");
 const { getUser } = require("@schemas/User");
 const { EMBED_COLORS, ECONOMY } = require("@root/config.js");
-const { diffHours, getRemainingTime } = require("@helpers/Utils");
+const { getRemainingTime } = require("@helpers/Utils");
 
 /**
  * @type {import("@structures/Command")}
@@ -33,15 +33,16 @@ async function daily(user) {
   const userDb = await getUser(user);
   let streak = 0;
 
+  const DAY_MS = 24 * 60 * 60 * 1000;
   if (userDb.daily.timestamp) {
     const lastUpdated = new Date(userDb.daily.timestamp);
-    const difference = diffHours(new Date(), lastUpdated);
-    if (difference < 24) {
-      const nextUsage = lastUpdated.setHours(lastUpdated.getHours() + 24);
+    const elapsed = Date.now() - lastUpdated.getTime();
+    if (elapsed < DAY_MS) {
+      const nextUsage = new Date(lastUpdated.getTime() + DAY_MS);
       return `You can again run this command in \`${getRemainingTime(nextUsage)}\``;
     }
     streak = userDb.daily.streak || streak;
-    if (difference < 48) streak += 1;
+    if (elapsed < 2 * DAY_MS) streak += 1;
     else streak = 0;
   }
 

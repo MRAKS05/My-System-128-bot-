@@ -2,7 +2,7 @@ const { commandHandler, automodHandler, statsHandler } = require("@src/handlers"
 const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
 const { logMessageCreate } = require("@helpers/LogUtils");
-const { getAfk, clearAfk, afkTimestamp, addPing, drainPings } = require("@helpers/Afk");
+const { getAfk, clearAfk, afkTimestamp, relativeTimestamp, addPing, drainPings } = require("@helpers/Afk");
 const { parseCommand, isEmptyInvocation } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
 const { scheduleChannelAutoDelete } = require("@helpers/ChannelAutoDelete");
@@ -59,6 +59,7 @@ module.exports = async (client, message) => {
 async function handleAfk(message) {
   const authorAfk = await getAfk(message.guild.id, message.author.id);
   if (authorAfk) {
+    const awaySince = authorAfk.since;
     await clearAfk(message.guild.id, message.author.id);
     const pings = await drainPings(message.guild.id, message.author.id);
 
@@ -66,14 +67,14 @@ async function handleAfk(message) {
       "`SYSTEM 128 // AFK CLEARED`",
       `> OPERATOR: **${message.author.username}**`,
       "> STATUS: **ONLINE**",
-      `> AWAY SINCE: ${afkTimestamp(authorAfk.since)}`,
+      `> AWAY SINCE: ${afkTimestamp(awaySince)}`,
     ];
 
     if (pings.length) {
       lines.push(`> PINGS WHILE AWAY: **${pings.length}**`);
       for (const ping of pings.slice(-10)) {
         const url = `https://discord.com/channels/${message.guild.id}/${ping.channel_id}/${ping.message_id}`;
-        lines.push(`> • <t:${Math.floor(new Date(ping.created_at).getTime() / 1000)}:R> — [jump](${url})`);
+        lines.push(`> • ${relativeTimestamp(ping.created_at)} — [jump](${url})`);
       }
     } else {
       lines.push("> PINGS WHILE AWAY: **0**");

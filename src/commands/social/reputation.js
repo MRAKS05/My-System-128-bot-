@@ -1,6 +1,6 @@
 const { getUser } = require("@schemas/User");
 const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
-const { diffHours, getRemainingTime } = require("@helpers/Utils");
+const { getRemainingTime } = require("@helpers/Utils");
 const { EMBED_COLORS } = require("@root/config");
 
 /**
@@ -135,12 +135,12 @@ async function giveReputation(user, target) {
   if (target.bot) return "You cannot give reputation to bots";
   if (target.id === user.id) return "You cannot give reputation to yourself";
 
+  const REP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
   const userData = await getUser(user);
   if (userData && userData.reputation.timestamp) {
     const lastRep = new Date(userData.reputation.timestamp);
-    const diff = diffHours(new Date(), lastRep);
-    if (diff < 24) {
-      const nextUsage = lastRep.setHours(lastRep.getHours() + 24);
+    const nextUsage = new Date(lastRep.getTime() + REP_COOLDOWN_MS);
+    if (Date.now() < nextUsage.getTime()) {
       return `You can again run this command in \`${getRemainingTime(nextUsage)}\``;
     }
   }

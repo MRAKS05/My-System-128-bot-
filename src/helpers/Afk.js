@@ -44,12 +44,22 @@ async function getAfk(guildId, memberId) {
 }
 
 /**
+ * Discord relative timestamp, falling back to "unknown" for invalid dates
+ * @param {Date|string|number} value
+ */
+function relativeTimestamp(value) {
+  if (value === null || value === undefined || value === "") return "unknown";
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time) || time <= 0) return "unknown";
+  return `<t:${Math.floor(time / 1000)}:R>`;
+}
+
+/**
  * Discord relative timestamp for an AFK "since" date
  * @param {Date|string} since
  */
 function afkTimestamp(since) {
-  const time = new Date(since).getTime();
-  return `<t:${Math.floor(time / 1000)}:R>`;
+  return relativeTimestamp(since);
 }
 
 /**
@@ -96,6 +106,7 @@ module.exports = {
   setAfk,
   clearAfk,
   getAfk,
+  relativeTimestamp,
   afkTimestamp,
   addPing,
   drainPings,

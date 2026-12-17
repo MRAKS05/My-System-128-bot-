@@ -99,22 +99,24 @@ module.exports = {
     const member = await newState.member.fetch().catch(() => {});
     if (!member || member.user.bot) return;
 
+    const voiceKey = `${member.guild.id}|${member.id}`;
+
     // Member joined a voice channel
     if (!oldChannel && newChannel) {
       const statsDb = await getMemberStats(member.guild.id, member.id);
       statsDb.voice.connections += 1;
       await statsDb.save();
-      voiceStates.set(member.id, now);
+      voiceStates.set(voiceKey, now);
     }
 
     // Member left a voice channel
     if (oldChannel && !newChannel) {
       const statsDb = await getMemberStats(member.guild.id, member.id);
-      if (voiceStates.has(member.id)) {
-        const time = now - voiceStates.get(member.id);
+      if (voiceStates.has(voiceKey)) {
+        const time = now - voiceStates.get(voiceKey);
         statsDb.voice.time += time / 1000; // add time in seconds
         await statsDb.save();
-        voiceStates.delete(member.id);
+        voiceStates.delete(voiceKey);
       }
     }
   },
