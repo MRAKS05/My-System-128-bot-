@@ -654,7 +654,7 @@ async function showRules(channel, settings) {
     `\`SYSTEM 128 // FORUM RULES\` — ${channel}\n` +
     `Duplicate posts: ${
       plain.duplicate_posts
-        ? `ON — whoever posts a matching title/starter gets a warning, appeal button, and ${plain.duplicate_grace_minutes || 60} minute grace period before auto-deletion`
+        ? `ON — whoever posts a similar title/content gets a warning, appeal button, and ${plain.duplicate_grace_minutes || 60} minute grace period before auto-deletion`
         : "OFF"
     }\n` +
     lines.join("\n")

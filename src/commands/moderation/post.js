@@ -16,9 +16,25 @@ const REASON_OPTION = {
   required: false,
 };
 
+const REJECT_TIME_OPTION = {
+  name: "time",
+  description: "minutes before the rejected post is deleted (0 = archive now)",
+  type: ApplicationCommandOptionType.Integer,
+  required: false,
+  min_value: 0,
+  max_value: 10080,
+};
+
+const REJECT_APPEALABLE_OPTION = {
+  name: "appealable",
+  description: "allow the post author to appeal the rejection",
+  type: ApplicationCommandOptionType.Boolean,
+  required: false,
+};
+
 // These actions archive the thread. The reply must be sent first, otherwise sending
 // the confirmation message into the thread immediately unarchives it again.
-const ARCHIVE_ACTIONS = new Set(["archive", "close", "reject", "solved"]);
+const ARCHIVE_ACTIONS = new Set(["archive", "close", "solved"]);
 
 /**
  * @type {import("@structures/Command")}
@@ -48,7 +64,7 @@ module.exports = {
       { trigger: "taglist", description: "list the applied tags on this post" },
       { trigger: "slowmode <seconds>", description: "set slowmode on this post (0 disables)" },
       { trigger: "approve [reason]", description: "approve this pending forum post" },
-      { trigger: "reject [reason]", description: "reject this pending forum post" },
+      { trigger: "reject [reason]", description: "reject this post (reason, time, and appealable prompt on button/slash)" },
       { trigger: "solved", description: "mark this post as solved using the configured solved tag" },
       { trigger: "warn [reason]", description: "warn the author of this post" },
       { trigger: "info", description: "show information about this forum post" },
@@ -158,9 +174,9 @@ module.exports = {
       },
       {
         name: "reject",
-        description: "reject this pending forum post",
+        description: "reject this post with a deletion window and optional appeal",
         type: ApplicationCommandOptionType.Subcommand,
-        options: [REASON_OPTION],
+        options: [REASON_OPTION, REJECT_TIME_OPTION, REJECT_APPEALABLE_OPTION],
       },
       {
         name: "solved",
@@ -235,7 +251,9 @@ module.exports = {
     }
 
     const reason = interaction.options.getString("reason") || undefined;
-    const deferArchive = ARCHIVE_ACTIONS.has(sub);
+    const rejectGrace = sub === "reject" ? interaction.options.getInteger("time") : undefined;
+    const rejectAppealable = sub === "reject" ? interaction.options.getBoolean("appealable") : undefined;
+    const deferArchive = ARCHIVE_ACTIONS.has(sub) || (sub === "reject" && rejectGrace === 0);
     const response = await runAction({
       sub,
       thread,
@@ -244,6 +262,8 @@ module.exports = {
       reason,
       tagInput: interaction.options.getString("tag") || undefined,
       seconds: interaction.options.getInteger("seconds"),
+      rejectGrace,
+      rejectAppealable,
       deferArchive,
       announce: true,
     });
@@ -286,6 +306,8 @@ async function runAction({
   reason,
   tagInput,
   seconds,
+  rejectGrace,
+  rejectAppealable,
   deferArchive = false,
   announce = true,
 }) {
@@ -316,7 +338,11 @@ async function runAction({
     case "approve":
       return ForumPosts.approvePost(thread, member, settings, reason, options);
     case "reject":
-      return ForumPosts.rejectPost(thread, member, settings, reason, options);
+      return ForumPosts.rejectPost(thread, member, settings, reason, {
+        ...options,
+        graceMinutes: rejectGrace ?? undefined,
+        appealable: rejectAppealable !== false,
+      });
     case "solved":
       return ForumPosts.solvePost(thread, member, settings, options);
     case "warn":

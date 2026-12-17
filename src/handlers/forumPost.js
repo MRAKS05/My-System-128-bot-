@@ -15,6 +15,26 @@ function canModeratePosts(member, settings) {
   return Boolean(member.permissions?.has("ManageThreads"));
 }
 
+function parseGraceMinutes(input, fallback = 60) {
+  const raw = String(input ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  const match = raw.match(/^(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)?$/);
+  if (!match) return null;
+  const value = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(value)) return null;
+  const unit = match[2] || "m";
+  const multiplier = unit.startsWith("d") ? 1440 : unit.startsWith("h") ? 60 : 1;
+  return Math.max(0, Math.min(10080, value * multiplier));
+}
+
+function parseAppealable(input, fallback = true) {
+  const raw = String(input ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["yes", "y", "true", "on", "1", "appealable"].includes(raw)) return true;
+  if (["no", "n", "false", "off", "0", "none"].includes(raw)) return false;
+  return null;
+}
+
 async function handleButton(interaction) {
   const parts = String(interaction.customId || "").split(":");
   if (parts[0] !== "post" || parts.length < 3) return;
@@ -22,22 +42,13 @@ async function handleButton(interaction) {
   const threadId = parts[2];
 
   if (action === "appeal") return openAppealModal(interaction, threadId);
+  if (action === "reject") return openRejectModal(interaction, threadId);
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
 
   const settings = await getSettings(interaction.guild).catch(() => null);
   if (!settings)
     return interaction.followUp(ForumPosts.systemLine("FORUM REVIEW", "failed to load server settings.")).catch(() => {});
-  if (!canModeratePosts(interaction.member, settings)) {
-    return interaction
-      .followUp(
-        ForumPosts.systemLine(
-          "ACCESS DENIED",
-          "you need `Manage Threads` or a configured moderator role to moderate forum posts."
-        )
-      )
-      .catch(() => {});
-  }
 
   const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
   if (!thread?.isThread?.()) {
@@ -46,14 +57,28 @@ async function handleButton(interaction) {
       .catch(() => {});
   }
 
+  const isModerator = canModeratePosts(interaction.member, settings);
+  const isOwner = Boolean(thread.ownerId && thread.ownerId === interaction.user.id);
+  const ownerNudge = action === "nudge" && isOwner;
+  if (!isModerator && !ownerNudge) {
+    return interaction
+      .followUp(
+        ForumPosts.systemLine(
+          "ACCESS DENIED",
+          action === "nudge"
+            ? "only the post author or a moderator can nudge moderators for this post."
+            : "you need `Manage Threads` or a configured moderator role to moderate forum posts."
+        )
+      )
+      .catch(() => {});
+  }
+
   let response;
   try {
     if (action === "approve") {
       response = await ForumPosts.approvePost(thread, interaction.member, settings);
-    } else if (action === "reject") {
-      response = await ForumPosts.rejectPost(thread, interaction.member, settings, "Rejected via review button");
     } else if (action === "nudge") {
-      response = await ForumPosts.nudgeReviewModerators(thread, settings);
+      response = await ForumPosts.nudgeReviewModerators(thread, settings, interaction.user.id);
     } else if (action === "delete") {
       response = await ForumPosts.deletePost(thread, interaction.member, settings, "Confirmed via button");
     } else if (action === "dupkeep") {
@@ -93,22 +118,39 @@ async function openAppealModal(interaction, threadId) {
       .catch(() => {});
   }
 
-  const isOwner = thread.ownerId === interaction.user.id;
-  if (!isOwner && !canModeratePosts(interaction.member, settings)) {
+  const caseDoc = await ForumPosts.getPendingDuplicateCase(threadId);
+  if (!caseDoc) {
     return interaction
       .reply({
-        content: ForumPosts.systemLine(
-          "APPEAL DENIED",
-          "only the author of this post can submit an appeal."
-        ),
+        content: ForumPosts.systemLine("APPEAL ERROR", "there is no pending moderation case for this post."),
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+  if (caseDoc.appealable === false) {
+    return interaction
+      .reply({
+        content: ForumPosts.systemLine("APPEALS CLOSED", "this rejection is not appealable."),
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
   }
 
+  const ownerId = thread.ownerId || caseDoc.owner_id;
+  const isOwner = ownerId === interaction.user.id;
+  if (!isOwner && !canModeratePosts(interaction.member, settings)) {
+    return interaction
+      .reply({
+        content: ForumPosts.systemLine("APPEAL DENIED", "only the author of this post can submit an appeal."),
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+
+  const isRejection = caseDoc.case_type === "rejection";
   const modal = new ModalBuilder()
     .setCustomId(`post:appealmodal:${threadId}`)
-    .setTitle("Appeal duplicate post")
+    .setTitle(isRejection ? "Appeal rejected post" : "Appeal duplicate post")
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
@@ -124,28 +166,158 @@ async function openAppealModal(interaction, threadId) {
   return interaction.showModal(modal).catch(() => {});
 }
 
+async function openRejectModal(interaction, threadId) {
+  const settings = await getSettings(interaction.guild).catch(() => null);
+  if (!settings) {
+    return interaction
+      .reply({
+        content: ForumPosts.systemLine("REJECT ERROR", "failed to load server settings."),
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+  if (!canModeratePosts(interaction.member, settings)) {
+    return interaction
+      .reply({
+        content: ForumPosts.systemLine(
+          "ACCESS DENIED",
+          "you need `Manage Threads` or a configured moderator role to reject forum posts."
+        ),
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+
+  const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
+  if (!thread?.isThread?.()) {
+    return interaction
+      .reply({
+        content: ForumPosts.systemLine("FORUM REVIEW", "that forum post no longer exists."),
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId(`post:rejectmodal:${threadId}`)
+    .setTitle("Reject forum post")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("reject_reason")
+          .setLabel("Rejection reason")
+          .setStyle(TextInputStyle.Paragraph)
+          .setPlaceholder("Explain why this post is being rejected...")
+          .setRequired(true)
+          .setMaxLength(1000)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("reject_time")
+          .setLabel("Time before deletion")
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder("e.g. 60, 30m, 2h, or 0 to archive now")
+          .setValue("60")
+          .setRequired(false)
+          .setMaxLength(20)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("reject_appealable")
+          .setLabel("Allow appeal? (yes/no)")
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder("yes = author can appeal; no = no appeal button")
+          .setValue("yes")
+          .setRequired(false)
+          .setMaxLength(10)
+      )
+    );
+
+  return interaction.showModal(modal).catch(() => {});
+}
+
 async function handleModal(interaction) {
   const parts = String(interaction.customId || "").split(":");
-  if (parts[0] !== "post" || parts[1] !== "appealmodal" || parts.length < 3) return;
+  if (parts[0] !== "post" || parts.length < 3) return;
+  const kind = parts[1];
+  if (kind !== "appealmodal" && kind !== "rejectmodal") return;
   const threadId = parts[2];
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
 
   const settings = await getSettings(interaction.guild).catch(() => null);
   if (!settings)
-    return interaction.followUp(ForumPosts.systemLine("APPEAL ERROR", "failed to load server settings.")).catch(() => {});
+    return interaction.followUp(ForumPosts.systemLine("FORUM REVIEW", "failed to load server settings.")).catch(() => {});
 
   const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
   if (!thread?.isThread?.()) {
     return interaction
-      .followUp(ForumPosts.systemLine("APPEAL ERROR", "that forum post no longer exists."))
+      .followUp(ForumPosts.systemLine("FORUM REVIEW", "that forum post no longer exists."))
       .catch(() => {});
+  }
+
+  if (kind === "rejectmodal") {
+    if (!canModeratePosts(interaction.member, settings)) {
+      return interaction
+        .followUp(
+          ForumPosts.systemLine(
+            "ACCESS DENIED",
+            "you need `Manage Threads` or a configured moderator role to reject forum posts."
+          )
+        )
+        .catch(() => {});
+    }
+
+    const reason = interaction.fields.getTextInputValue("reject_reason").trim();
+    if (!reason) {
+      return interaction
+        .followUp(ForumPosts.systemLine("REJECT ERROR", "a rejection reason is required."))
+        .catch(() => {});
+    }
+
+    const graceMinutes = parseGraceMinutes(interaction.fields.getTextInputValue("reject_time"));
+    if (graceMinutes === null) {
+      return interaction
+        .followUp(
+          ForumPosts.systemLine(
+            "REJECT ERROR",
+            "invalid time. Use minutes (`60`), `30m`, `2h`, `1d`, or `0` to archive now."
+          )
+        )
+        .catch(() => {});
+    }
+
+    const appealable = parseAppealable(interaction.fields.getTextInputValue("reject_appealable"));
+    if (appealable === null) {
+      return interaction
+        .followUp(ForumPosts.systemLine("REJECT ERROR", "appealable must be `yes` or `no`."))
+        .catch(() => {});
+    }
+
+    let response;
+    try {
+      response = await ForumPosts.rejectPost(thread, interaction.member, settings, reason, {
+        graceMinutes,
+        appealable,
+        announce: true,
+      });
+    } catch (ex) {
+      interaction.client.logger.error("forumPost.handleModal", ex);
+      response = ForumPosts.systemLine("FORUM REVIEW", "failed to reject that post. Check my permissions.");
+    }
+
+    return interaction.followUp(response).catch(() => {});
   }
 
   const caseDoc = await ForumPosts.getPendingDuplicateCase(threadId);
   if (!caseDoc) {
     return interaction
-      .followUp(ForumPosts.systemLine("APPEAL ERROR", "there is no pending duplicate case for this post."))
+      .followUp(ForumPosts.systemLine("APPEAL ERROR", "there is no pending moderation case for this post."))
+      .catch(() => {});
+  }
+  if (caseDoc.appealable === false) {
+    return interaction
+      .followUp(ForumPosts.systemLine("APPEALS CLOSED", "this rejection is not appealable."))
       .catch(() => {});
   }
 

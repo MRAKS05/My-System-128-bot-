@@ -111,17 +111,155 @@ function hasPostMedia(message) {
   return false;
 }
 
+const FORUM_LEET = { 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t", "@": "a", $: "s", "!": "i" };
+const FORUM_STOPWORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "any",
+  "anyone",
+  "are",
+  "as",
+  "at",
+  "be",
+  "been",
+  "by",
+  "can",
+  "could",
+  "do",
+  "does",
+  "for",
+  "from",
+  "help",
+  "how",
+  "i",
+  "im",
+  "in",
+  "is",
+  "it",
+  "issue",
+  "know",
+  "looking",
+  "me",
+  "my",
+  "need",
+  "of",
+  "on",
+  "or",
+  "please",
+  "problem",
+  "question",
+  "that",
+  "the",
+  "this",
+  "to",
+  "want",
+  "was",
+  "were",
+  "what",
+  "when",
+  "where",
+  "which",
+  "why",
+  "with",
+  "you",
+  "your",
+]);
+
 function normalizeForumText(text) {
   return String(text || "")
     .toLowerCase()
-    .normalize("NFKC")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[013457@$!]/g, (char) => FORUM_LEET[char] || char)
+    .replace(/(.)\1{2,}/g, "$1")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
 
+function tokenizeForumText(text) {
+  const normalized = normalizeForumText(text);
+  if (!normalized) return [];
+  const tokens = normalized
+    .split(/\s+/)
+    .filter((token) => token.length >= 2 || /^\d+$/.test(token))
+    .filter((token) => !FORUM_STOPWORDS.has(token));
+  return tokens.length ? tokens : normalized.split(/\s+/).filter(Boolean);
+}
+
+function diceCoefficient(aSet, bSet) {
+  if (!aSet.size || !bSet.size) return 0;
+  let intersection = 0;
+  for (const item of aSet) {
+    if (bSet.has(item)) intersection += 1;
+  }
+  return (2 * intersection) / (aSet.size + bSet.size);
+}
+
+function bigramSet(normalizedText) {
+  const compact = String(normalizedText || "").replace(/\s+/g, " ");
+  const set = new Set();
+  for (let index = 0; index < compact.length - 1; index++) {
+    set.add(compact.slice(index, index + 2));
+  }
+  return set;
+}
+
 /**
- * Find an existing active/archived forum post with the same normalized title or starter content.
- * Scans the whole forum by default (all active and archived posts).
+ * Lexical similarity tuned for short forum titles and post bodies.
+ * Combines word-token Dice (word order and filler words don't matter) with
+ * character-bigram Dice (catches small typos/spacing changes).
+ */
+function forumTextSimilarity(aText, bText) {
+  const aNorm = normalizeForumText(aText);
+  const bNorm = normalizeForumText(bText);
+  if (!aNorm || !bNorm) return { score: 0, tokenScore: 0, charScore: 0, tokens: 0, length: 0 };
+
+  const aTokens = tokenizeForumText(aText);
+  const bTokens = tokenizeForumText(bText);
+  const tokenScore = diceCoefficient(new Set(aTokens), new Set(bTokens));
+  const charScore =
+    aNorm.length >= 12 && bNorm.length >= 12
+      ? diceCoefficient(bigramSet(aNorm), bigramSet(bNorm))
+      : 0;
+
+  return {
+    score: Math.max(tokenScore, charScore),
+    tokenScore,
+    charScore,
+    tokens: Math.max(aTokens.length, bTokens.length),
+    length: Math.min(aNorm.length, bNorm.length),
+  };
+}
+
+function isStrongTitleMatch(aTitle, bTitle) {
+  const aNorm = normalizeForumText(aTitle);
+  const bNorm = normalizeForumText(bTitle);
+  if (!aNorm || !bNorm) return false;
+  const sim = forumTextSimilarity(aTitle, bTitle);
+  if (sim.tokenScore >= 0.85 && sim.tokens >= 2 && sim.length >= 8) return true;
+  if (sim.charScore >= 0.9 && sim.tokens >= 2 && sim.length >= 12) return true;
+  // Very short generic titles ("help", "question") only match exactly when
+  // there is meaningful content corroboration below.
+  return aNorm === bNorm && aNorm.length >= 24 && sim.tokens >= 3;
+}
+
+function isStrongContentMatch(aContent, bContent) {
+  const aNorm = normalizeForumText(aContent);
+  const bNorm = normalizeForumText(bContent);
+  if (!aNorm || !bNorm) return false;
+  const shorter = Math.min(aNorm.length, bNorm.length);
+  if (aNorm === bNorm && shorter >= 25) return true;
+  const sim = forumTextSimilarity(aContent, bContent);
+  if (sim.tokenScore >= 0.8 && sim.tokens >= 5 && shorter >= 30) return true;
+  if (sim.charScore >= 0.9 && shorter >= 60) return true;
+  return false;
+}
+
+/**
+ * Find an existing active/archived forum post with a matching title and/or starter content.
+ * Scans the whole forum by default (all active and archived posts) and uses lexical
+ * similarity (word Dice + character bigram Dice) rather than requiring exact text.
  * @param {import("discord.js").ThreadChannel} thread
  * @param {object} config
  */
@@ -168,22 +306,31 @@ async function findDuplicateForumPost(thread, config) {
   const all = [...candidates.values()].sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
   if (!all.length) return null;
 
-  const newTitle = normalizeForumText(thread.name);
+  const newTitle = thread.name || "";
   const newStarter = await thread.fetchStarterMessage().catch(() => null);
-  const newContent = normalizeForumText(newStarter?.content || "");
+  const newContent = newStarter?.content || "";
 
   for (const candidate of all) {
-    if (newTitle && normalizeForumText(candidate.name) === newTitle) return candidate;
+    if (isStrongTitleMatch(newTitle, candidate.name)) {
+      const candidateStarter = await candidate.fetchStarterMessage().catch(() => null);
+      const candidateContent = candidateStarter?.content || "";
+      if (isStrongContentMatch(newContent, candidateContent)) return candidate;
+      if (!newContent.trim() && !candidateContent.trim()) return candidate;
+      if (newContent.trim() && candidateContent.trim()) {
+        const contentSim = forumTextSimilarity(newContent, candidateContent).score;
+        if (contentSim >= 0.55) return candidate;
+      }
+    }
   }
 
-  if (newContent.length >= 10) {
-    // Fetch starter messages in small batches until a content match is found.
+  if (newContent.trim()) {
+    // Title changed, body copied: fetch starters in batches and compare content similarity.
     for (let index = 0; index < all.length; index += 10) {
       const batch = all.slice(index, index + 10);
       const starters = await Promise.all(batch.map((candidate) => candidate.fetchStarterMessage().catch(() => null)));
       for (let offset = 0; offset < batch.length; offset++) {
-        const starter = starters[offset];
-        if (normalizeForumText(starter?.content || "") === newContent) return batch[offset];
+        const candidateContent = starters[offset]?.content || "";
+        if (isStrongContentMatch(newContent, candidateContent)) return batch[offset];
       }
     }
   }
@@ -390,7 +537,7 @@ async function fetchModLogChannel(guild, settings) {
   return guild.channels.fetch(settings.modlog_channel).catch(() => null);
 }
 
-async function nudgeReviewModerators(thread, settings) {
+async function nudgeReviewModerators(thread, settings, requestedById) {
   const logChannel = await fetchModLogChannel(thread.guild, settings);
   if (!logChannel || !logChannel.isTextBased?.()) {
     return systemLine("FORUM REVIEW", "no modlog channel is configured, so moderators cannot be nudged there.");
@@ -407,7 +554,8 @@ async function nudgeReviewModerators(thread, settings) {
         `**Post:** ${thread.toString()} — ${thread.name}\n` +
         `**Author:** <@${thread.ownerId || "0"}>\n` +
         `**Forum:** ${parent ? parent.toString() : "Unknown"}\n` +
-        `**Waiting since:** <t:${Math.floor((thread.createdTimestamp || Date.now()) / 1000)}:R>`
+        `**Waiting since:** <t:${Math.floor((thread.createdTimestamp || Date.now()) / 1000)}:R>` +
+        (requestedById ? `\n**Nudged by:** <@${requestedById}>` : "")
     )
     .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
@@ -582,10 +730,17 @@ async function removePostTag(thread, moderator, settings, tagInput) {
 async function approvePost(thread, moderator, settings, reason, options = {}) {
   await ensureUnarchived(thread, "Post approved");
   const config = getForumConfig(settings, thread.parentId) || {};
-  await applyPostTags(thread, config, { add: ["approved"], remove: ["pending", "archived"] }, "Post approved");
+  await applyPostTags(
+    thread,
+    config,
+    { add: ["approved"], remove: ["pending", "archived", "rejected"] },
+    "Post approved"
+  );
   await thread.setLocked(false, "Post approved").catch(() => {});
   await thread.setArchived(false, "Post approved").catch(() => {});
+  const pendingCase = await ForumPostCase.findOne({ thread_id: thread.id, status: "pending" }).catch(() => null);
   await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
+  if (pendingCase) await clearDuplicateWarning(thread, pendingCase);
 
   if (options.announce !== false) {
     await sendThreadNotice(thread, `\`SYSTEM 128 // POST APPROVED\` — authorized by ${moderatorLabel(moderator)}.`);
@@ -609,14 +764,116 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
   const finalReason = reason || "Post rejected";
   await ensureUnarchived(thread, "Post rejected");
   const config = getForumConfig(settings, thread.parentId) || {};
-  await applyPostTags(thread, config, { add: ["rejected", "archived"], remove: ["pending"] }, "Post rejected");
 
-  const notice = systemLine(
-    "POST REJECTED",
-    `rejected by ${moderatorLabel(moderator)}: ${finalReason} — this post has been archived.`
-  );
-  if (options.announce !== false) await sendThreadNotice(thread, notice);
-  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
+  const rawGrace = options.graceMinutes;
+  const graceMinutes =
+    rawGrace === undefined || rawGrace === null || rawGrace === ""
+      ? 60
+      : Math.max(0, Math.min(10080, Number(rawGrace) || 0));
+  const appealable = options.appealable !== false;
+
+  // A grace time of 0 keeps the old immediate archive behavior.
+  if (graceMinutes <= 0) {
+    await applyPostTags(thread, config, { add: ["rejected", "archived"], remove: ["pending"] }, "Post rejected");
+
+    const notice = systemLine(
+      "POST REJECTED",
+      `rejected by ${moderatorLabel(moderator)}: ${finalReason} — this post has been archived.`
+    );
+    if (options.announce !== false) await sendThreadNotice(thread, notice);
+    await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
+
+    await logPostAction({
+      guild: thread.guild,
+      settings,
+      thread,
+      moderator,
+      action: "POST_REJECT",
+      reason: finalReason,
+    });
+    await notifyPostAuthor(
+      thread,
+      `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected and archived.\n> Reason: ${finalReason}`
+    );
+    if (!options.deferArchive) {
+      await thread.setLocked(true, finalReason).catch(() => {});
+      await thread.setArchived(true, finalReason).catch(() => {});
+    }
+    return systemLine("POST REJECTED", "this post has been rejected and archived.");
+  }
+
+  const dueAt = new Date(Date.now() + graceMinutes * 60 * 1000);
+  const dueUnix = Math.floor(dueAt.getTime() / 1000);
+  const ownerId = thread.ownerId || "";
+  const links = postLinks(thread);
+
+  await applyPostTags(thread, config, { add: ["rejected"], remove: ["pending"] }, "Post rejected");
+  await thread.setLocked(false, "Post rejection window").catch(() => {});
+
+  const appealText = appealable
+    ? "Use **Appeal** if you believe this rejection was a mistake and convince the moderators. If no moderator acts or your appeal is not accepted, this post will be deleted automatically."
+    : "This rejection is **not appealable**. A moderator can still keep the post, otherwise it will be deleted automatically.";
+
+  const embed = new EmbedBuilder()
+    .setAuthor({ name: "SYSTEM 128 // POST REJECTED" })
+    .setColor(EMBED_COLORS.WARNING)
+    .setDescription(
+      `\`SYSTEM 128 // REJECTION NOTICE\` — ${ownerId ? `<@${ownerId}>` : "post author"}, this post was rejected by ${moderatorLabel(moderator)}.\n\n` +
+        `**Reason:** ${finalReason}\n` +
+        `**Deletion due:** <t:${dueUnix}:R> (<t:${dueUnix}:f>)\n` +
+        `**Appealable:** ${appealable ? "Yes" : "No"}\n\n` +
+        `${appealText}`
+    )
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
+    .setTimestamp();
+
+  const existingCase = await ForumPostCase.findOne({ thread_id: thread.id, status: "pending" }).catch(() => null);
+  if (existingCase) await clearDuplicateWarning(thread, existingCase);
+
+  const components = [];
+  if (appealable) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`post:appeal:${thread.id}`)
+          .setLabel("Appeal Rejection")
+          .setStyle(ButtonStyle.Primary)
+      )
+    );
+  }
+
+  const warning = await thread
+    .send({
+      content: ownerId ? `<@${ownerId}> — your post was rejected. Deletion is scheduled.` : undefined,
+      embeds: [embed],
+      components,
+      allowedMentions: { users: ownerId ? [ownerId] : [] },
+    })
+    .catch(() => null);
+
+  await ForumPostCase.findOneAndUpdate(
+    { thread_id: thread.id },
+    {
+      guild_id: thread.guild.id,
+      channel_id: thread.parentId || "",
+      thread_id: thread.id,
+      owner_id: ownerId,
+      case_type: "rejection",
+      reason: finalReason,
+      appealable,
+      duplicate_thread_id: "",
+      warning_message_id: warning?.id || "",
+      status: "pending",
+      due_at: dueAt,
+      grace_minutes: graceMinutes,
+      appeal: "",
+      appealed_at: null,
+      reminded_at: null,
+      resolved_by: null,
+      resolved_at: null,
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).catch(() => null);
 
   await logPostAction({
     guild: thread.guild,
@@ -624,17 +881,23 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
     thread,
     moderator,
     action: "POST_REJECT",
-    reason: finalReason,
+    reason: `${finalReason} (deletion scheduled <t:${dueUnix}:R>, appealable: ${appealable ? "yes" : "no"})`,
+    extra: [
+      { name: "Deletion due", value: `<t:${dueUnix}:f>`, inline: true },
+      { name: "Appealable", value: appealable ? "Yes" : "No", inline: true },
+    ],
   });
   await notifyPostAuthor(
     thread,
-    `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected and archived.\n> Reason: ${finalReason}`
+    `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected by ${moderatorLabel(moderator)}.\n> Reason: ${finalReason}\n> It will be deleted <t:${dueUnix}:R> unless a moderator keeps it${appealable ? " or your appeal is accepted" : ""}.\n> Post: ${links.post}`
   );
-  if (!options.deferArchive) {
-    await thread.setLocked(true, finalReason).catch(() => {});
-    await thread.setArchived(true, finalReason).catch(() => {});
-  }
-  return systemLine("POST REJECTED", "this post has been rejected and archived.");
+
+  return systemLine(
+    "POST REJECTED",
+    `**${thread.name}** rejected by ${moderatorLabel(moderator)}. Deletion is scheduled <t:${dueUnix}:R> — ${
+      appealable ? "the author can appeal." : "this rejection is not appealable."
+    }`
+  );
 }
 
 async function deletePost(thread, moderator, settings, reason) {
@@ -826,73 +1089,93 @@ async function flagDuplicateForumPost(thread, starter, config, settings, duplica
 
 async function keepDuplicatePost(thread, moderator, settings) {
   const caseDoc = await resolveDuplicateCase(thread.id, "kept", moderator);
-  if (!caseDoc) return systemLine("DUPLICATE CONTROL", "no pending duplicate case for this post.");
+  if (!caseDoc) return systemLine("POST CONTROL", "no pending moderation case for this post.");
+  const isRejection = caseDoc.case_type === "rejection";
   await clearDuplicateWarning(thread, caseDoc);
-  await thread.setLocked(false, "Duplicate cleared").catch(() => {});
+  await thread.setLocked(false, isRejection ? "Rejection overturned" : "Duplicate cleared").catch(() => {});
+  if (isRejection) {
+    const config = getForumConfig(settings, thread.parentId) || {};
+    await applyPostTags(
+      thread,
+      config,
+      { add: ["approved"], remove: ["rejected", "archived"] },
+      "Rejection overturned"
+    );
+  }
+  const title = isRejection ? "REJECTION OVERTURNED" : "DUPLICATE CLEARED";
   await sendThreadNotice(
     thread,
-    systemLine("DUPLICATE CLEARED", `this post was kept by ${moderatorLabel(moderator)}.`)
+    systemLine(title, `this post was kept by ${moderatorLabel(moderator)}.`)
   );
   await logPostAction({
     guild: thread.guild,
     settings,
     thread,
     moderator,
-    action: "POST_DUPLICATE_KEEP",
-    reason: "Duplicate appeal accepted / post kept",
+    action: isRejection ? "POST_APPROVE" : "POST_DUPLICATE_KEEP",
+    reason: isRejection ? "Rejection overturned by moderator" : "Duplicate appeal accepted / post kept",
   });
   await notifyPostAuthor(
     thread,
-    `\`SYSTEM 128 // DUPLICATE CLEARED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was kept by a moderator.`
+    `\`SYSTEM 128 // ${title}\`\n> Your post **${thread.name}** in **${thread.guild.name}** was kept by a moderator.`
   );
-  return systemLine("DUPLICATE CLEARED", `**${thread.name}** kept.`);
+  return systemLine(title, `**${thread.name}** kept.`);
 }
 
 async function deleteDuplicateNow(thread, moderator, settings, reason) {
-  const finalReason = reason || "Duplicate post";
   const caseDoc = await resolveDuplicateCase(thread.id, "deleted", moderator);
-  if (!caseDoc) return systemLine("DUPLICATE CONTROL", "no pending duplicate case for this post.");
+  if (!caseDoc) return systemLine("POST CONTROL", "no pending moderation case for this post.");
+  const isRejection = caseDoc.case_type === "rejection";
+  const finalReason = reason || (isRejection ? caseDoc.reason || "Post rejected" : "Duplicate post");
   const name = thread.name;
   await notifyPostAuthor(
     thread,
-    `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
+    isRejection
+      ? `\`SYSTEM 128 // POST DELETED\`\n> Your post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
+      : `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
   );
   await logPostAction({
     guild: thread.guild,
     settings,
     thread,
     moderator,
-    action: "POST_DUPLICATE_DELETE",
+    action: isRejection ? "POST_DELETE" : "POST_DUPLICATE_DELETE",
     reason: finalReason,
   });
   await thread.delete(finalReason).catch(() => {});
-  return systemLine("DUPLICATE REMOVED", `**${name}** deleted.`);
+  return systemLine(isRejection ? "POST DELETED" : "DUPLICATE REMOVED", `**${name}** deleted.`);
 }
 
 async function submitDuplicateAppeal(thread, caseDoc, appealText, settings) {
+  if (caseDoc.appealable === false) return systemLine("APPEAL CLOSED", "this rejection is not appealable.");
   const appeal = String(appealText || "").trim().slice(0, 1000);
   if (!appeal) return systemLine("APPEAL ERROR", "appeal text cannot be empty.");
   caseDoc.appeal = appeal;
   caseDoc.appealed_at = new Date();
   await caseDoc.save();
 
+  const isRejection = caseDoc.case_type === "rejection";
+  const subject = isRejection ? "rejected post deletion" : "duplicate post deletion";
+  const title = isRejection ? "REJECTION APPEAL" : "DUPLICATE APPEAL";
   const dueUnix = Math.floor(new Date(caseDoc.due_at).getTime() / 1000);
   const links = postLinks(thread);
   const roleIds = Array.isArray(settings?.mod_roles) ? settings.mod_roles : [];
   const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
 
   const embed = new EmbedBuilder()
-    .setAuthor({ name: "SYSTEM 128 // DUPLICATE APPEAL" })
+    .setAuthor({ name: `SYSTEM 128 // ${title}` })
     .setColor(EMBED_COLORS.WARNING)
     .setDescription(
-      `\`SYSTEM 128 // APPEAL RECEIVED\` — a member is contesting a duplicate post deletion.\n\n` +
+      `\`SYSTEM 128 // APPEAL RECEIVED\` — a member is contesting a ${subject}.\n\n` +
         `**Post:** ${thread.toString()} — ${thread.name} ([jump](${links.post}))\n` +
         `**Owner:** <@${thread.ownerId}>\n` +
-        `**Duplicate of:** ${
-          caseDoc.duplicate_thread_id
-            ? `[Open duplicate post](${links.duplicate(caseDoc.duplicate_thread_id)})`
-            : "Unknown"
-        }\n` +
+        (isRejection
+          ? `**Rejection reason:** ${caseDoc.reason || "Post rejected"}\n`
+          : `**Duplicate of:** ${
+              caseDoc.duplicate_thread_id
+                ? `[Open duplicate post](${links.duplicate(caseDoc.duplicate_thread_id)})`
+                : "Unknown"
+            }\n`) +
         `**Deletion due:** <t:${dueUnix}:R> (<t:${dueUnix}:f>)\n\n` +
         `**Appeal:**\n${appeal.slice(0, 1024)}`
     )
@@ -911,7 +1194,9 @@ async function submitDuplicateAppeal(thread, caseDoc, appealText, settings) {
   );
 
   const payload = {
-    content: roleMentions ? `${roleMentions} — duplicate appeal needs review.` : "Duplicate appeal needs review.",
+    content: roleMentions
+      ? `${roleMentions} — ${isRejection ? "rejection" : "duplicate"} appeal needs review.`
+      : `${isRejection ? "Rejection" : "Duplicate"} appeal needs review.`,
     embeds: [embed],
     components: [row],
     allowedMentions: { roles: roleIds },
@@ -933,7 +1218,7 @@ async function submitDuplicateAppeal(thread, caseDoc, appealText, settings) {
   if (!sentToModLog) {
     await thread
       .send({
-        content: roleMentions || "Moderators — duplicate appeal needs review.",
+        content: roleMentions || `Moderators — ${isRejection ? "rejection" : "duplicate"} appeal needs review.`,
         embeds: [embed],
         components: [row],
         allowedMentions: { roles: roleIds },
@@ -951,7 +1236,7 @@ async function submitDuplicateAppeal(thread, caseDoc, appealText, settings) {
   );
   await notifyModerators(thread.guild, settings, {
     content:
-      `\`SYSTEM 128 // DUPLICATE APPEAL\` — new appeal for **${thread.name}** in **${thread.guild.name}**.\n` +
+      `\`SYSTEM 128 // ${title}\` — new appeal for **${thread.name}** in **${thread.guild.name}**.\n` +
       `> ${appeal.slice(0, 500)}\n` +
       `> Deletion due <t:${dueUnix}:R>\n` +
       `> Post: ${links.post}`,
@@ -993,19 +1278,26 @@ async function sweepDuplicateForumCases(client) {
       const thread = await guild.channels.fetch(caseDoc.thread_id).catch(() => null);
       if (!thread || !thread.isThread?.()) continue;
       const links = postLinks(thread);
+      const isRejection = caseDoc.case_type === "rejection";
       await notifyPostAuthor(
         thread,
-        `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${thread.name}** in **${guild.name}** was deleted because the appeal window expired.\n> Post: ${links.post}`
+        isRejection
+          ? `\`SYSTEM 128 // POST DELETED\`\n> Your rejected post **${thread.name}** in **${guild.name}** was deleted after the deletion window expired.\n> Reason: ${caseDoc.reason || "Post rejected"}\n> Post: ${links.post}`
+          : `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${thread.name}** in **${guild.name}** was deleted because the appeal window expired.\n> Post: ${links.post}`
       );
       await logPostAction({
         guild,
         settings,
         thread,
         moderator: guild.members.me,
-        action: "POST_DUPLICATE_DELETE_AUTO",
-        reason: "Duplicate post — appeal window expired with no moderator action",
+        action: isRejection ? "POST_DELETE" : "POST_DUPLICATE_DELETE_AUTO",
+        reason: isRejection
+          ? `Rejected post — deletion window expired (${caseDoc.reason || "Post rejected"})`
+          : "Duplicate post — appeal window expired with no moderator action",
       });
-      await thread.delete("Duplicate post — appeal window expired").catch(() => {});
+      await thread
+        .delete(isRejection ? "Rejected post — deletion window expired" : "Duplicate post — appeal window expired")
+        .catch(() => {});
       continue;
     }
 
@@ -1026,15 +1318,24 @@ async function sweepDuplicateForumCases(client) {
         : { post: `https://discord.com/channels/${guild.id}/${caseDoc.thread_id}` };
       const roleIds = Array.isArray(settings?.mod_roles) ? [...new Set(settings.mod_roles)] : [];
       const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
+      const isRejection = caseDoc.case_type === "rejection";
+      const subject = isRejection ? "rejected post" : "duplicate post";
+      const appealStatus =
+        caseDoc.appealable === false
+          ? "Not appealable."
+          : caseDoc.appeal
+            ? `Pending — ${caseDoc.appeal.slice(0, 500)}`
+            : "No appeal was submitted.";
       const embed = new EmbedBuilder()
-        .setAuthor({ name: "SYSTEM 128 // DUPLICATE WINDOW CLOSING" })
+        .setAuthor({ name: `SYSTEM 128 // ${isRejection ? "REJECTION" : "DUPLICATE"} WINDOW CLOSING` })
         .setColor(EMBED_COLORS.WARNING)
         .setDescription(
-          `\`SYSTEM 128 // ACTION REQUIRED\` — a duplicate post is about to be deleted automatically.\n\n` +
+          `\`SYSTEM 128 // ACTION REQUIRED\` — a ${subject} is about to be deleted automatically.\n\n` +
             `**Post:** ${thread ? `${thread.toString()} — ` : ""}${thread?.name || "forum post"}\n` +
             `**Owner:** <@${caseDoc.owner_id || "0"}>\n` +
+            (isRejection ? `**Rejection reason:** ${(caseDoc.reason || "Post rejected").slice(0, 500)}\n` : "") +
             `**Deletion due:** <t:${Math.floor(due / 1000)}:R> (~${minutes} min)\n` +
-            `**Appeal:** ${caseDoc.appeal ? `Pending — ${caseDoc.appeal.slice(0, 500)}` : "No appeal was submitted."}\n` +
+            `**Appeal:** ${appealStatus}\n` +
             `**Link:** ${links.post}`
         )
         .setFooter({ text: "SYSTEM 128 // MODERATION" })
@@ -1056,8 +1357,8 @@ async function sweepDuplicateForumCases(client) {
         await logChannel
           .send({
             content: roleMentions
-              ? `${roleMentions} — duplicate post deletion is approaching.`
-              : "Duplicate post deletion is approaching.",
+              ? `${roleMentions} — ${subject} deletion is approaching.`
+              : `${isRejection ? "Rejected" : "Duplicate"} post deletion is approaching.`,
             embeds: [embed],
             components: [row],
             allowedMentions: { roles: roleIds },
@@ -1067,8 +1368,8 @@ async function sweepDuplicateForumCases(client) {
 
       await notifyModerators(guild, settings, {
         content:
-          `\`SYSTEM 128 // DUPLICATE WINDOW CLOSING\` — **${thread?.name || "forum post"}** in **${guild.name}** will be deleted in ~${minutes} min unless a moderator acts.\n` +
-          `> ${caseDoc.appeal ? "Appeal is pending review." : "No appeal was submitted."}\n` +
+          `\`SYSTEM 128 // ${isRejection ? "REJECTION" : "DUPLICATE"} WINDOW CLOSING\` — **${thread?.name || "forum post"}** in **${guild.name}** will be deleted in ~${minutes} min unless a moderator acts.\n` +
+          `> ${appealStatus}\n` +
           `> Post: ${links.post}`,
         embeds: [embed],
       });
@@ -1103,7 +1404,7 @@ function formatForumConfig(config, guild) {
     `Title length: ${title === "OFF" ? "OFF" : `${title} characters`}`,
     `Slowmode: ${config.slowmode > 0 ? `${config.slowmode}s on new posts` : "OFF"}`,
     `Auto-close: ${config.auto_archive_hours > 0 ? `close after ${config.auto_archive_hours}h of inactivity` : "OFF"}`,
-    `Duplicate posts: ${config.duplicate_posts ? "ON — scans the whole forum (all active + archived posts) and flags matching title or starter text" : "OFF"}`,
+    `Duplicate posts: ${config.duplicate_posts ? "ON — scans the whole forum (all active + archived posts) and fuzzy-matches similar titles or starter content" : "OFF"}`,
     `Duplicate grace: ${config.duplicate_posts ? `${config.duplicate_grace_minutes || 60} minute(s) before an unappealed duplicate is auto-deleted` : "OFF"}`,
     `Rules: ${enabledRules}`,
     `Tags: pending=${getTagName(parent, config.pending_tag)}, approved=${getTagName(parent, config.approved_tag)}, rejected=${getTagName(parent, config.rejected_tag)}, solved=${getTagName(parent, config.solved_tag)}, archived=${getTagName(parent, config.archived_tag)}`,
