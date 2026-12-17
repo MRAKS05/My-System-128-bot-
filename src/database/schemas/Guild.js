@@ -121,6 +121,13 @@ const Schema = new mongoose.Schema({
   modlog_channel: String,
   msglog_channels: { type: [String], default: [] },
   mod_roles: { type: [String], default: [] },
+  forum_review_nudges: [
+    {
+      _id: false,
+      thread_id: { type: String, required: true },
+      nudged_at: { type: Date, default: Date.now },
+    },
+  ],
   channel_autodelete: [
     {
       _id: false,

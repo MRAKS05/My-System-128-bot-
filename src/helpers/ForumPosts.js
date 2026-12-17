@@ -50,6 +50,9 @@ const CONFIG_DEFAULTS = {
 
 const POST_TAG_FIELDS = ["pending_tag", "approved_tag", "rejected_tag", "solved_tag", "archived_tag"];
 
+const NUDGE_DELAY_MS = 24 * 60 * 60 * 1000;
+const NUDGE_HISTORY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 const systemLine = (title, text) => `\`SYSTEM 128 // ${title}\` — ${text}`;
 
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|mp4|mov|webm|mkv|avi)$/i;
@@ -480,7 +483,7 @@ async function holdPostForReview(thread, starter, config, settings) {
     )
     .addFields(
       { name: "Tags", value: appliedTagNames || "None", inline: true },
-      { name: "Review", value: "A moderator will review this post. Approve or reject below; use Nudge Mods to ping staff in the mod log.", inline: true }
+      { name: "Review", value: "A moderator will review this post. Approve or reject below; Nudge Mods unlocks 24 hours after posting.", inline: true }
     )
     .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
@@ -543,6 +546,31 @@ async function nudgeReviewModerators(thread, settings, requestedById) {
     return systemLine("FORUM REVIEW", "no modlog channel is configured, so moderators cannot be nudged there.");
   }
 
+  const now = Date.now();
+  const createdAt = thread.createdTimestamp || now;
+  const eligibleAt = createdAt + NUDGE_DELAY_MS;
+  if (now < eligibleAt) {
+    const unix = Math.floor(eligibleAt / 1000);
+    return systemLine(
+      "NUDGE WAIT",
+      `nudges unlock 24 hours after a post is created — available <t:${unix}:R> (<t:${unix}:f>).`
+    );
+  }
+
+  const nudges = Array.isArray(settings?.forum_review_nudges) ? settings.forum_review_nudges : [];
+  const existing = nudges.find((entry) => entry.thread_id === thread.id);
+  if (existing) {
+    const last = new Date(existing.nudged_at).getTime();
+    const nextAt = last + NUDGE_DELAY_MS;
+    if (Number.isFinite(last) && now < nextAt) {
+      const unix = Math.floor(nextAt / 1000);
+      return systemLine(
+        "NUDGE COOLDOWN",
+        `moderators were already nudged for this post — you can nudge again <t:${unix}:R> (<t:${unix}:f>).`
+      );
+    }
+  }
+
   const roleIds = Array.isArray(settings?.mod_roles) ? [...new Set(settings.mod_roles)] : [];
   const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
   const parent = getForumParent(thread);
@@ -552,15 +580,15 @@ async function nudgeReviewModerators(thread, settings, requestedById) {
     .setDescription(
       `\`SYSTEM 128 // REVIEW REQUESTED\` — a forum post is still waiting for moderator action.\n\n` +
         `**Post:** ${thread.toString()} — ${thread.name}\n` +
-        `**Author:** <@${thread.ownerId || "0"}>\n` +
+        `**Author:** <@${thread.ownerId || requestedById || "0"}>\n` +
         `**Forum:** ${parent ? parent.toString() : "Unknown"}\n` +
-        `**Waiting since:** <t:${Math.floor((thread.createdTimestamp || Date.now()) / 1000)}:R>` +
+        `**Waiting since:** <t:${Math.floor(createdAt / 1000)}:R>` +
         (requestedById ? `\n**Nudged by:** <@${requestedById}>` : "")
     )
     .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
 
-  await logChannel
+  const sent = await logChannel
     .send({
       content: roleMentions ? `${roleMentions} — moderator review needed.` : "Moderator review needed.",
       embeds: [embed],
@@ -569,7 +597,62 @@ async function nudgeReviewModerators(thread, settings, requestedById) {
     })
     .catch(() => null);
 
-  return systemLine("FORUM REVIEW", `moderators nudged in ${logChannel}.`);
+  if (sent) {
+    const cutoff = now - NUDGE_HISTORY_RETENTION_MS;
+    const kept = nudges.filter(
+      (entry) => entry.thread_id !== thread.id && new Date(entry.nudged_at).getTime() >= cutoff
+    );
+    kept.push({ thread_id: thread.id, nudged_at: new Date(now) });
+    settings.forum_review_nudges = kept;
+    if (typeof settings.markModified === "function") settings.markModified("forum_review_nudges");
+    await settings.save().catch(() => {});
+  }
+
+  const nextUnix = Math.floor((now + NUDGE_DELAY_MS) / 1000);
+  return systemLine("FORUM REVIEW", `moderators nudged in ${logChannel}. Next nudge available <t:${nextUnix}:R>.`);
+}
+
+function hasReviewPanelButtons(message, threadId) {
+  const ids = new Set([`post:approve:${threadId}`, `post:reject:${threadId}`, `post:nudge:${threadId}`]);
+  for (const row of message?.components || []) {
+    for (const component of row.components || []) {
+      if (ids.has(component.customId)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Remove Approve / Reject / Nudge buttons from review panels in the post thread and modlog.
+ * @param {import("discord.js").ThreadChannel} thread
+ * @param {object} settings
+ * @param {import("discord.js").Message} [extraMessage]
+ */
+async function clearReviewPanels(thread, settings, extraMessage) {
+  const cleared = new Set();
+  const botId = thread.client?.user?.id || thread.guild?.members?.me?.id;
+  const clearMessage = async (message) => {
+    if (!message || cleared.has(message.id)) return;
+    if (!hasReviewPanelButtons(message, thread.id)) return;
+    cleared.add(message.id);
+    await message.edit({ components: [] }).catch(() => {});
+  };
+
+  await clearMessage(extraMessage);
+
+  const scan = async (channel) => {
+    if (!channel || !channel.isTextBased?.()) return;
+    const messages = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (!messages) return;
+    for (const message of messages.values()) {
+      if (botId && message.author?.id !== botId) continue;
+      await clearMessage(message);
+    }
+  };
+
+  await scan(thread);
+  const logChannel = await fetchModLogChannel(thread.guild, settings);
+  if (logChannel && logChannel.id !== thread.id) await scan(logChannel);
 }
 
 async function lockPost(thread, moderator, settings, reason) {
@@ -738,6 +821,7 @@ async function approvePost(thread, moderator, settings, reason, options = {}) {
   );
   await thread.setLocked(false, "Post approved").catch(() => {});
   await thread.setArchived(false, "Post approved").catch(() => {});
+  await clearReviewPanels(thread, settings).catch(() => {});
   const pendingCase = await ForumPostCase.findOne({ thread_id: thread.id, status: "pending" }).catch(() => null);
   await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
   if (pendingCase) await clearDuplicateWarning(thread, pendingCase);
@@ -775,6 +859,8 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
   // A grace time of 0 keeps the old immediate archive behavior.
   if (graceMinutes <= 0) {
     await applyPostTags(thread, config, { add: ["rejected", "archived"], remove: ["pending"] }, "Post rejected");
+    await thread.setLocked(false, "Post rejected").catch(() => {});
+    await clearReviewPanels(thread, settings).catch(() => {});
 
     const notice = systemLine(
       "POST REJECTED",
@@ -809,6 +895,7 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
 
   await applyPostTags(thread, config, { add: ["rejected"], remove: ["pending"] }, "Post rejected");
   await thread.setLocked(false, "Post rejection window").catch(() => {});
+  await clearReviewPanels(thread, settings).catch(() => {});
 
   const appealText = appealable
     ? "Use **Appeal** if you believe this rejection was a mistake and convince the moderators. If no moderator acts or your appeal is not accepted, this post will be deleted automatically."
@@ -903,6 +990,7 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
 async function deletePost(thread, moderator, settings, reason) {
   const finalReason = reason || "Post deleted";
   const name = thread.name;
+  await clearReviewPanels(thread, settings).catch(() => {});
   await resolveDuplicateCase(thread.id, "deleted", moderator).catch(() => {});
   await notifyPostAuthor(
     thread,

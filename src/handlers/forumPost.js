@@ -15,6 +15,14 @@ function canModeratePosts(member, settings) {
   return Boolean(member.permissions?.has("ManageThreads"));
 }
 
+async function isPostOwner(thread, userId, caseDoc) {
+  if (!userId) return false;
+  if (thread.ownerId === userId) return true;
+  if (caseDoc?.owner_id === userId) return true;
+  const starter = await thread.fetchStarterMessage().catch(() => null);
+  return starter?.author?.id === userId;
+}
+
 function parseGraceMinutes(input, fallback = 60) {
   const raw = String(input ?? "").trim().toLowerCase();
   if (!raw) return fallback;
@@ -58,7 +66,8 @@ async function handleButton(interaction) {
   }
 
   const isModerator = canModeratePosts(interaction.member, settings);
-  const isOwner = Boolean(thread.ownerId && thread.ownerId === interaction.user.id);
+  const pendingCase = action === "nudge" ? await ForumPosts.getPendingDuplicateCase(threadId) : null;
+  const isOwner = action === "nudge" && (await isPostOwner(thread, interaction.user.id, pendingCase));
   const ownerNudge = action === "nudge" && isOwner;
   if (!isModerator && !ownerNudge) {
     return interaction
@@ -136,8 +145,7 @@ async function openAppealModal(interaction, threadId) {
       .catch(() => {});
   }
 
-  const ownerId = thread.ownerId || caseDoc.owner_id;
-  const isOwner = ownerId === interaction.user.id;
+  const isOwner = await isPostOwner(thread, interaction.user.id, caseDoc);
   if (!isOwner && !canModeratePosts(interaction.member, settings)) {
     return interaction
       .reply({
@@ -198,8 +206,9 @@ async function openRejectModal(interaction, threadId) {
       .catch(() => {});
   }
 
+  const panelMessageId = interaction.message?.id || "";
   const modal = new ModalBuilder()
-    .setCustomId(`post:rejectmodal:${threadId}`)
+    .setCustomId(`post:rejectmodal:${threadId}:${panelMessageId}`)
     .setTitle("Reject forum post")
     .addComponents(
       new ActionRowBuilder().addComponents(
@@ -242,6 +251,7 @@ async function handleModal(interaction) {
   const kind = parts[1];
   if (kind !== "appealmodal" && kind !== "rejectmodal") return;
   const threadId = parts[2];
+  const panelMessageId = parts[3] || "";
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
 
@@ -294,6 +304,13 @@ async function handleModal(interaction) {
         .catch(() => {});
     }
 
+    if (panelMessageId) {
+      const panelChannel =
+        interaction.channel || (await interaction.guild.channels.fetch(interaction.channelId).catch(() => null));
+      const panelMessage = await panelChannel?.messages?.fetch(panelMessageId).catch(() => null);
+      if (panelMessage) await panelMessage.edit({ components: [] }).catch(() => {});
+    }
+
     let response;
     try {
       response = await ForumPosts.rejectPost(thread, interaction.member, settings, reason, {
@@ -321,8 +338,8 @@ async function handleModal(interaction) {
       .catch(() => {});
   }
 
-  const ownerId = thread.ownerId || caseDoc.owner_id;
-  if (ownerId !== interaction.user.id && !canModeratePosts(interaction.member, settings)) {
+  const isOwner = await isPostOwner(thread, interaction.user.id, caseDoc);
+  if (!isOwner && !canModeratePosts(interaction.member, settings)) {
     return interaction
       .followUp(ForumPosts.systemLine("APPEAL DENIED", "only the author of this post can submit an appeal."))
       .catch(() => {});
