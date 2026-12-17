@@ -1,89 +1,68 @@
 const { ActivityType } = require("discord.js");
+const { getPresenceConfig } = require("@schemas/BotConfig");
+const { resolveTemplate, buildClientContext } = require("@helpers/Placeholders");
+const { error } = require("@helpers/Logger");
 
 let messageIndex = 0;
 
-/**
- * Format milliseconds into a compact uptime string (e.g. 2h 15m)
- * @param {number} ms
- */
-function formatUptime(ms) {
-  const totalMinutes = Math.floor(ms / 60000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  return `${minutes}m`;
-}
+const ACTIVITY_TYPES = {
+  COMPETING: ActivityType.Competing,
+  LISTENING: ActivityType.Listening,
+  PLAYING: ActivityType.Playing,
+  WATCHING: ActivityType.Watching,
+  CUSTOM: ActivityType.Custom,
+};
 
 /**
- * @param {import('@src/structures').BotClient} client
+ * Resolve and apply the bot presence (DB override or config fallback)
+ * @param {import("@src/structures").BotClient} client
  */
-function updatePresence(client) {
-  let messages = client.config.PRESENCE.MESSAGE;
-  let message = Array.isArray(messages) ? messages[messageIndex] : messages;
+async function refreshPresence(client) {
+  if (!client?.user) return;
 
-  if (message.includes("{servers}")) {
-    message = message.replaceAll("{servers}", client.guilds.cache.size);
-  }
+  let status = client.config.PRESENCE.STATUS;
+  let type = client.config.PRESENCE.TYPE;
+  let templates = client.config.PRESENCE.MESSAGE;
 
-  if (message.includes("{members}")) {
-    const members = client.guilds.cache.map((g) => g.memberCount).reduce((partial_sum, a) => partial_sum + a, 0);
-    message = message.replaceAll("{members}", members);
-  }
-
-  if (message.includes("{uptime}")) {
-    message = message.replaceAll("{uptime}", formatUptime(client.uptime));
-  }
-
-  const getType = (type) => {
-    switch (type) {
-      case "COMPETING":
-        return ActivityType.Competing;
-
-      case "LISTENING":
-        return ActivityType.Listening;
-
-      case "PLAYING":
-        return ActivityType.Playing;
-
-      case "WATCHING":
-        return ActivityType.Watching;
-
-      case "CUSTOM":
-        return ActivityType.Custom;
+  try {
+    const override = await getPresenceConfig();
+    if (override) {
+      status = override.status || status;
+      type = override.type || type;
+      if (Array.isArray(override.messages) && override.messages.length > 0) templates = override.messages;
     }
-  };
+  } catch (ex) {
+    error("presenceHandler.config", ex);
+  }
 
-  if (client.config.PRESENCE.TYPE === "CUSTOM") {
+  const list = Array.isArray(templates) ? templates : [templates];
+  if (list.length === 0) return;
+
+  const index = messageIndex % list.length;
+  const context = buildClientContext(client);
+  const message = resolveTemplate(String(list[index] ?? ""), context).slice(0, 128);
+  if (!message) return;
+
+  const activityType = ACTIVITY_TYPES[type] ?? ActivityType.Custom;
+
+  if (activityType === ActivityType.Custom) {
     client.user.setPresence({
-      status: client.config.PRESENCE.STATUS,
-      activities: [
-        {
-          name: message,
-          state: message,
-          type: getType(client.config.PRESENCE.TYPE),
-        },
-      ],
+      status,
+      activities: [{ name: message, state: message, type: activityType }],
     });
   } else {
     client.user.setPresence({
-      status: client.config.PRESENCE.STATUS,
-      activities: [
-        {
-          name: message,
-          type: getType(client.config.PRESENCE.TYPE),
-        },
-      ],
+      status,
+      activities: [{ name: message, type: activityType }],
     });
   }
 
-  if (Array.isArray(messages)) {
-    messageIndex = (messageIndex + 1) % messages.length;
-  }
+  messageIndex = (index + 1) % list.length;
 }
 
 module.exports = function handlePresence(client) {
-  updatePresence(client);
-  setInterval(() => updatePresence(client), 60 * 1000);
+  refreshPresence(client).catch((ex) => error("presenceHandler", ex));
+  setInterval(() => refreshPresence(client).catch((ex) => error("presenceHandler", ex)), 60 * 1000);
 };
+
+module.exports.refresh = refreshPresence;

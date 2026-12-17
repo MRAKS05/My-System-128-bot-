@@ -14,5 +14,8 @@ module.exports = async (client, reaction, user) => {
     }
   }
 
+  if (user.partial) await user.fetch();
+  if (user.bot) return;
+
   await reactionRoleHandler.handleReactionRemove(reaction, user);
 };

@@ -28,6 +28,7 @@ const Schema = new mongoose.Schema(
         created_at: Date,
       },
     ],
+    nickname_last_changed: Date,
     invite_data: {
       inviter: String,
       code: String,

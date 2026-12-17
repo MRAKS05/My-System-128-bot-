@@ -87,6 +87,18 @@ const SUCCESS_MESSAGES = {
     "// TEMPBAN EXECUTED // {target} is offline until the timer runs out.",
     "SYSTEM NOTICE: {target} has been temporarily removed from the network.",
   ],
+  banish: [
+    "`SYSTEM 128 // BANISHED` — {target} has been stripped and exiled to the void.",
+    "TARGET {target} purged of all roles. Banish protocol active.",
+    "// BANISH EXECUTED // {target} is contained. No access remains.",
+    "SYSTEM NOTICE: {target} has been banished from the network.",
+  ],
+  unbanish: [
+    "`SYSTEM 128 // BANISHMENT LIFTED` — {target} may return to the network.",
+    "TARGET {target} restored. Containment protocol ended.",
+    "// UNBANISH EXECUTED // {target} is no longer exiled.",
+    "SYSTEM NOTICE: {target} has been released from banishment.",
+  ],
   lockdown: [
     "`SYSTEM 128 // LOCKDOWN` — {target} channel(s) sealed.",
     "TRANSMISSION LOCKED. {target} channel(s) are now read-only.",
@@ -189,6 +201,8 @@ const STATUS_LABELS = {
   disconnect: "DISCONNECTED FROM VOICE",
   move: "MOVED TO ANOTHER VOICE CHANNEL",
   tempban: "TEMPORARILY BANNED",
+  banish: "BANISHED",
+  unbanish: "BANISHMENT LIFTED",
   lockdown: "LOCKED DOWN",
   unlock: "LOCKDOWN LIFTED",
   roleAdd: "ROLE GRANTED",
@@ -210,12 +224,22 @@ function getModResponse(action, targetName, channelName) {
   return template.replace(/\{target\}/g, () => targetName).replace(/\{channel\}/g, () => channelName ?? "");
 }
 
-const POSITIVE_ACTIONS = new Set(["unban", "untimeout", "vunmute", "undeafen", "unlock", "roleAdd", "nick"]);
+const POSITIVE_ACTIONS = new Set([
+  "unban",
+  "unbanish",
+  "untimeout",
+  "vunmute",
+  "undeafen",
+  "unlock",
+  "roleAdd",
+  "nick",
+]);
 const WARNING_ACTIONS = new Set([
   "warn",
   "unwarn",
   "timeout",
   "tempban",
+  "banish",
   "lockdown",
   "roleRemove",
   "vmute",

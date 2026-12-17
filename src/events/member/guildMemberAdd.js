@@ -1,4 +1,4 @@
-const { inviteHandler } = require("@src/handlers");
+const { inviteHandler, autoroleHandler, welcomeHandler } = require("@src/handlers");
 const { getSettings } = require("@schemas/Guild");
 const { lockdownGuild } = require("@helpers/Lockdown");
 const { sendLog } = require("@helpers/LogUtils");
@@ -34,11 +34,8 @@ module.exports = async (client, member) => {
     }
   }
 
-  // Autorole
-  if (settings.autorole) {
-    const role = guild.roles.cache.get(settings.autorole);
-    if (role) member.roles.add(role).catch((err) => {});
-  }
+  // Autorole (supports conditions: ALL, HUMAN, BOT, BOOSTER)
+  await autoroleHandler.applyAutoroles(member, settings, "JOIN").catch((ex) => client.logger.error("autorole", ex));
 
   // Check for counter channel
   if (settings.counters.find((doc) => ["MEMBERS", "BOTS", "USERS"].includes(doc.counter_type.toUpperCase()))) {
@@ -51,6 +48,9 @@ module.exports = async (client, member) => {
 
   // Check if invite tracking is enabled
   if (settings.invite.tracking) await inviteHandler.trackJoinedMember(member);
+
+  // Custom join message (disabled by default)
+  await welcomeHandler.handleMemberJoin(member, settings).catch((ex) => client.logger.error("welcome", ex));
 
   // Anti-raid join detection
   const raid = automod.raid;
@@ -83,6 +83,4 @@ module.exports = async (client, member) => {
       }
     }
   }
-
-  // Welcome message: custom greeting will be added later
 };

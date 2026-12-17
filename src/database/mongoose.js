@@ -20,6 +20,7 @@ module.exports = {
   },
 
   schemas: {
+    BotConfig: require("./schemas/BotConfig"),
     Giveaways: require("./schemas/Giveaways"),
     Guild: require("./schemas/Guild"),
     Member: require("./schemas/Member"),

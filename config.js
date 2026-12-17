@@ -97,6 +97,8 @@ module.exports = {
       KICK: "#FF7961",
       SOFTBAN: "#AF4448",
       BAN: "#D32F2F",
+      BANISH: "#6A1B9A",
+      UNBANISH: "#8E24AA",
       UNBAN: "#00C853",
       VMUTE: "#102027",
       VUNMUTE: "#4B636E",

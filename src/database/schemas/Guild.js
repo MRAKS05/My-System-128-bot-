@@ -113,6 +113,25 @@ const Schema = new mongoose.Schema({
     },
   ],
   autorole: String,
+  autoroles: [
+    {
+      _id: false,
+      role_id: { type: String, required: true },
+      condition: { type: String, enum: ["ALL", "HUMAN", "BOT", "BOOSTER"], default: "ALL" },
+      enabled: { type: Boolean, default: true },
+    },
+  ],
+  welcome: {
+    enabled: { type: Boolean, default: false },
+    channel_id: String,
+    messages: { type: [String], default: [] },
+    embed: { type: Boolean, default: true },
+    ignore_bots: { type: Boolean, default: true },
+  },
+  reaction_roles: {
+    enabled: { type: Boolean, default: false },
+  },
+  banish_role: String,
   suggestions: {
     enabled: Boolean,
     channel_id: String,

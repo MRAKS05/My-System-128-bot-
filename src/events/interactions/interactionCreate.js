@@ -3,6 +3,7 @@ const {
   commandHandler,
   contextHandler,
   quoteHandler,
+  reactionRoleHandler,
   statsHandler,
   suggestionHandler,
   tempVoiceHandler,
@@ -50,6 +51,12 @@ module.exports = async (client, interaction) => {
       interaction.isModalSubmit())
   ) {
     return handleAutomodInteraction(interaction);
+  }
+
+  // Reaction role panels (buttons / select menus)
+  if (typeof interaction.customId === "string" && interaction.customId.startsWith("rr:")) {
+    if (interaction.isButton()) return reactionRoleHandler.handleButton(interaction);
+    if (interaction.isStringSelectMenu()) return reactionRoleHandler.handleSelect(interaction);
   }
 
   // Slash Commands

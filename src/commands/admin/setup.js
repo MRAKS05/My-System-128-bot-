@@ -31,6 +31,7 @@ module.exports = {
       { trigger: "punishment remove <warnings>", description: "remove a warning escalation punishment" },
       { trigger: "punishment list", description: "list warning escalation punishments" },
       { trigger: "punishment clear", description: "clear custom warning escalation punishments" },
+      { trigger: "banish <role|off>", description: "set the role assigned to banished members" },
     ],
   },
   slashCommand: {
@@ -149,6 +150,24 @@ module.exports = {
         description: "clear custom warning escalation punishments",
         type: ApplicationCommandOptionType.Subcommand,
       },
+      {
+        name: "banish-set",
+        description: "set the role assigned to banished members",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "role",
+            description: "the role assigned when a member is banished",
+            type: ApplicationCommandOptionType.Role,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "banish-clear",
+        description: "disable the banish role requirement",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
     ],
   },
 
@@ -194,8 +213,18 @@ module.exports = {
       } else {
         response = "Invalid usage. Use `setup punishment <add|remove|list|clear>`";
       }
+    } else if (group === "banish") {
+      const input = args.slice(1).join(" ").trim();
+      if (!input) return message.safeReply("Mention a role or provide a role ID, or use `setup banish off`.");
+      if (input.toLowerCase() === "off") {
+        response = await setBanishRole(message.guild, settings, null);
+      } else {
+        const role = message.guild.findMatchingRoles(input)[0];
+        if (!role) return message.safeReply(`No role found matching \`${input}\``);
+        response = await setBanishRole(message.guild, settings, role);
+      }
     } else {
-      response = "Invalid subcommand. Use `setup <status|modrole|warn|punishment>`";
+      response = "Invalid subcommand. Use `setup <status|modrole|warn|punishment|banish>`";
     }
 
     await message.safeReply(response);
@@ -234,6 +263,11 @@ module.exports = {
       response = listPunishments(settings);
     } else if (sub === "punishment-clear") {
       response = await clearPunishments(settings);
+    } else if (sub === "banish-set") {
+      const role = interaction.options.getRole("role");
+      response = await setBanishRole(interaction.guild, settings, role);
+    } else if (sub === "banish-clear") {
+      response = await setBanishRole(interaction.guild, settings, null);
     } else {
       response = "Invalid subcommand";
     }
@@ -256,6 +290,12 @@ function showStatus(guild, settings) {
   const modlog = settings.modlog_channel ? `<#${settings.modlog_channel}>` : "Disabled";
   const warnLine = `${settings.max_warn?.limit ?? 10} warnings → ${settings.max_warn?.action ?? "TIMEOUT"}`;
   const escalationText = formatRules(settings.warn_escalation);
+  const banishRole = settings.banish_role ? guild.roles.cache.get(settings.banish_role) : null;
+  const banishText = settings.banish_role
+    ? banishRole
+      ? banishRole.toString()
+      : `<@&${settings.banish_role}> (missing)`
+    : "Disabled";
 
   const autoDeleteRules = Array.isArray(settings.channel_autodelete) ? settings.channel_autodelete : [];
   const autoDeleteText = autoDeleteRules.length
@@ -271,6 +311,7 @@ function showStatus(guild, settings) {
       { name: "Moderator Roles", value: modRoleText.slice(0, 1024) },
       { name: "Mod Log Channel", value: modlog, inline: true },
       { name: "Max Warnings", value: warnLine, inline: true },
+      { name: "Banish Role", value: banishText, inline: true },
       { name: "Warn Escalation", value: escalationText.slice(0, 1024) },
       { name: "Channel Auto-Delete", value: autoDeleteText.slice(0, 1024) }
     )
@@ -311,6 +352,22 @@ async function modifyModRole(guild, role, action, settings) {
   settings.mod_roles = modRoles.filter((id) => id !== role.id);
   await settings.save();
   return `${role.toString()} can no longer use moderation commands.`;
+}
+
+async function setBanishRole(guild, settings, role) {
+  if (role) {
+    if (role.id === guild.roles.everyone.id) return "You cannot use `@everyone` as the banish role.";
+    if (role.managed) return "Oops! That role is managed by an integration.";
+    if (role.position >= guild.members.me.roles.highest.position) {
+      return "I cannot assign that role — it is above my highest role.";
+    }
+  }
+
+  settings.banish_role = role ? role.id : null;
+  await settings.save();
+  return role
+    ? `\`SYSTEM 128 // BANISH ROLE SET\` — ${role.toString()} will be assigned to banished members.`
+    : "`SYSTEM 128 // BANISH ROLE CLEARED` — banish command is now disabled until a role is set.";
 }
 
 async function setWarnLimit(guild, settings, limit) {

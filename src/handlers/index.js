@@ -1,5 +1,6 @@
 module.exports = {
   automodHandler: require("./automod"),
+  autoroleHandler: require("./autorole"),
   commandHandler: require("./command"),
   contextHandler: require("./context"),
   counterHandler: require("./counter"),
@@ -12,4 +13,5 @@ module.exports = {
   tempbanHandler: require("./tempban"),
   tempVoiceHandler: require("./tempVoice"),
   ticketHandler: require("./ticket"),
+  welcomeHandler: require("./welcome"),
 };

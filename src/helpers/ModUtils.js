@@ -37,6 +37,36 @@ const hasImageAttachment = (message) => {
 };
 
 /**
+ * Remove every removable role from a member (best effort).
+ * Skips @everyone, managed roles, roles at/above the bot's highest role and any excluded ids.
+ * @param {import('discord.js').GuildMember} member
+ * @param {{ exclude?: string[] }} [options]
+ * @returns {Promise<number>} number of roles removed
+ */
+const stripMemberRoles = async (member, { exclude = [] } = {}) => {
+  if (!member || !member.guild) return 0;
+  const me = member.guild.members.me;
+  if (!me) return 0;
+
+  const keep = new Set([member.guild.id, ...exclude.filter(Boolean)]);
+  const removable = member.roles.cache.filter((role) => {
+    if (keep.has(role.id)) return false;
+    if (role.managed) return false;
+    if (role.position >= me.roles.highest.position) return false;
+    return true;
+  });
+
+  if (removable.size === 0) return 0;
+  try {
+    await member.roles.remove([...removable.keys()], "Roles stripped by moderation action");
+    return removable.size;
+  } catch (ex) {
+    error("stripMemberRoles", ex);
+    return 0;
+  }
+};
+
+/**
  * Send logs to the configured channel and stores in the database
  * @param {import('discord.js').GuildMember} issuer
  * @param {import('discord.js').GuildMember|import('discord.js').User} target
@@ -128,10 +158,19 @@ module.exports = class ModUtils {
   }
 
   /**
+   * Strip all removable roles from a member (see stripMemberRoles)
+   * @param {import('discord.js').GuildMember} member
+   * @param {{ exclude?: string[] }} [options]
+   */
+  static stripRoles(member, options) {
+    return stripMemberRoles(member, options);
+  }
+
+  /**
    * @param {import('discord.js').GuildMember} issuer
    * @param {import('discord.js').GuildMember} target
    * @param {string} reason
-   * @param {"TIMEOUT"|"KICK"|"SOFTBAN"|"BAN"} action
+   * @param {"TIMEOUT"|"KICK"|"SOFTBAN"|"BAN"|"BANISH"} action
    */
   static async addModAction(issuer, target, reason, action) {
     switch (action) {
@@ -146,6 +185,9 @@ module.exports = class ModUtils {
 
       case "BAN":
         return ModUtils.banTarget(issuer, target, reason);
+
+      case "BANISH":
+        return ModUtils.banishTarget(issuer, target, reason);
     }
   }
   /**
@@ -319,15 +361,41 @@ module.exports = class ModUtils {
     try {
       switch (act) {
         case "BAN":
+          if (targetMember) await stripMemberRoles(targetMember);
           await notifyTarget(user, { guild, action: "ban", reason });
           await guild.bans.create(user.id, { days: 0, reason });
           break;
 
         case "TEMPBAN": {
+          if (targetMember) await stripMemberRoles(targetMember);
           const ms = duration && duration > 0 ? duration : 24 * 60 * 60 * 1000;
           await notifyTarget(user, { guild, action: "tempban", reason, duration: ms });
           await guild.bans.create(user.id, { days: 0, reason });
           await addTempBan(guild.id, user.id, issuer.id, reason, new Date(Date.now() + ms));
+          break;
+        }
+
+        case "BANISH": {
+          if (!targetMember) return "NOT_MEMBER";
+          const settings = await getSettings(guild);
+          const banishRole = settings.banish_role ? guild.roles.cache.get(settings.banish_role) : null;
+          if (!banishRole) return "NO_BANISH_ROLE";
+          if (banishRole.id === guild.id || banishRole.managed) return "INVALID_BANISH_ROLE";
+          if (banishRole.position >= guild.members.me.roles.highest.position) return "BOT_PERM";
+          await stripMemberRoles(targetMember, { exclude: [banishRole.id] });
+          await notifyTarget(user, { guild, action: "banish", reason });
+          await targetMember.roles.add(banishRole, reason || "Banishment");
+          break;
+        }
+
+        case "UNBANISH": {
+          if (!targetMember) return "NOT_MEMBER";
+          const settings = await getSettings(guild);
+          const banishRole = settings.banish_role ? guild.roles.cache.get(settings.banish_role) : null;
+          if (!banishRole) return "NO_BANISH_ROLE";
+          if (!targetMember.roles.cache.has(banishRole.id)) return "NOT_BANISHED";
+          await targetMember.roles.remove(banishRole, reason || "Banishment lifted");
+          await notifyTarget(user, { guild, action: "unbanish", reason });
           break;
         }
 
@@ -339,6 +407,7 @@ module.exports = class ModUtils {
 
         case "KICK":
           if (!targetMember) return "NOT_MEMBER";
+          await stripMemberRoles(targetMember);
           await notifyTarget(user, { guild, action: "kick", reason });
           await targetMember.kick(reason);
           break;
@@ -468,6 +537,7 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
+      await stripMemberRoles(target);
       await notifyTarget(target, { guild: issuer.guild, action: "kick", reason });
       await target.kick(reason);
       await logModeration(issuer, target, reason, "Kick");
@@ -489,6 +559,7 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
+      await stripMemberRoles(target);
       await notifyTarget(target, { guild: issuer.guild, action: "softban", reason });
       await target.ban({ deleteMessageDays: 7, reason });
       await issuer.guild.members.unban(target.user);
@@ -513,12 +584,67 @@ module.exports = class ModUtils {
     if (targetMem && !memberInteract(issuer.guild.members.me, targetMem)) return "BOT_PERM";
 
     try {
+      if (targetMem) await stripMemberRoles(targetMem);
       await notifyTarget(target, { guild: issuer.guild, action: "ban", reason });
       await issuer.guild.bans.create(target.id, { days: 0, reason });
       await logModeration(issuer, target, reason, "Ban");
       return true;
     } catch (ex) {
       error(`banTarget`, ex);
+      return "ERROR";
+    }
+  }
+
+  /**
+   * Strips every removable role then assigns the configured banish role
+   * @param {import('discord.js').GuildMember} issuer
+   * @param {import('discord.js').GuildMember} target
+   * @param {string} reason
+   */
+  static async banishTarget(issuer, target, reason) {
+    if (!memberInteract(issuer, target)) return "MEMBER_PERM";
+    if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
+
+    try {
+      const settings = await getSettings(issuer.guild);
+      const banishRole = settings.banish_role ? issuer.guild.roles.cache.get(settings.banish_role) : null;
+      if (!banishRole) return "NO_BANISH_ROLE";
+      if (banishRole.id === issuer.guild.id || banishRole.managed) return "INVALID_BANISH_ROLE";
+      if (banishRole.position >= issuer.guild.members.me.roles.highest.position) return "BOT_PERM";
+
+      await stripMemberRoles(target, { exclude: [banishRole.id] });
+      await notifyTarget(target, { guild: issuer.guild, action: "banish", reason });
+      await target.roles.add(banishRole, reason || "Banishment");
+      await logModeration(issuer, target, reason, "Banish");
+      return true;
+    } catch (ex) {
+      error("banishTarget", ex);
+      return "ERROR";
+    }
+  }
+
+  /**
+   * Removes the configured banish role from a member
+   * @param {import('discord.js').GuildMember} issuer
+   * @param {import('discord.js').GuildMember} target
+   * @param {string} reason
+   */
+  static async unbanishTarget(issuer, target, reason) {
+    if (!memberInteract(issuer, target)) return "MEMBER_PERM";
+    if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
+
+    try {
+      const settings = await getSettings(issuer.guild);
+      const banishRole = settings.banish_role ? issuer.guild.roles.cache.get(settings.banish_role) : null;
+      if (!banishRole) return "NO_BANISH_ROLE";
+      if (!target.roles.cache.has(banishRole.id)) return "NOT_BANISHED";
+
+      await target.roles.remove(banishRole, reason || "Banishment lifted");
+      await notifyTarget(target, { guild: issuer.guild, action: "unbanish", reason });
+      await logModeration(issuer, target, reason, "UnBanish");
+      return true;
+    } catch (ex) {
+      error("unbanishTarget", ex);
       return "ERROR";
     }
   }
