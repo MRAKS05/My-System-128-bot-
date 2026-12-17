@@ -22,6 +22,7 @@ module.exports = {
   schemas: {
     BotConfig: require("./schemas/BotConfig"),
     Giveaways: require("./schemas/Giveaways"),
+    ForumPostCase: require("./schemas/ForumPostCase"),
     Guild: require("./schemas/Guild"),
     Member: require("./schemas/Member"),
     ReactionRoles: require("./schemas/ReactionRoles").model,

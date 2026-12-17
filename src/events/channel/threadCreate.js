@@ -1,6 +1,12 @@
 const { getSettings } = require("@schemas/Guild");
 const { automodHandler } = require("@src/handlers");
-const { getForumConfig, isForumPost, holdPostForReview } = require("@helpers/ForumPosts");
+const {
+  getForumConfig,
+  isForumPost,
+  holdPostForReview,
+  findDuplicateForumPost,
+  flagDuplicateForumPost,
+} = require("@helpers/ForumPosts");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -26,8 +32,18 @@ module.exports = async (client, thread) => {
 
   const result = await automodHandler.performAutomod(starter, settings).catch(() => null);
   // Do not return on `skipped`: moderators/whitelisted channels skip automod checks,
-  // but slowmode and approval rules must still run for every new post in a managed forum.
+  // but slowmode, duplicate and approval rules must still run for every new post in a managed forum.
   if (result?.violated) return;
+
+  if (config.duplicate_posts) {
+    const duplicate = await findDuplicateForumPost(thread, config).catch(() => null);
+    if (duplicate) {
+      await flagDuplicateForumPost(thread, starter, config, settings, duplicate).catch((ex) => {
+        client.logger?.error("threadCreate.flagDuplicateForumPost", ex);
+      });
+      return;
+    }
+  }
 
   if (config.slowmode > 0) {
     await thread.setRateLimitPerUser(config.slowmode, "Forum post default slowmode").catch(() => {});

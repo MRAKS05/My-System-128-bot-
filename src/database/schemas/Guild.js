@@ -79,9 +79,11 @@ const Schema = new mongoose.Schema({
         approved_tag: { type: String, default: "" },
         rejected_tag: { type: String, default: "" },
         solved_tag: { type: String, default: "" },
+        archived_tag: { type: String, default: "" },
         slowmode: { type: Number, default: 0 },
         auto_archive_hours: { type: Number, default: 0 },
         duplicate_posts: { type: Boolean, default: false },
+        duplicate_grace_minutes: { type: Number, default: 60 },
         rules: {
           badwords: { type: Boolean, default: false },
           links: { type: Boolean, default: false },

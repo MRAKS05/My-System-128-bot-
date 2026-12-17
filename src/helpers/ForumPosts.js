@@ -9,6 +9,7 @@ const { EMBED_COLORS } = require("@root/config");
 const { containsLink } = require("@helpers/Utils");
 const { sendLog } = require("@helpers/LogUtils");
 const { addModLogToDb } = require("@schemas/ModLog");
+const ForumPostCase = require("@schemas/ForumPostCase");
 
 const GUILD_MEDIA = ChannelType.GuildMedia ?? 16;
 const FORUM_TYPES = [ChannelType.GuildForum, GUILD_MEDIA].filter((type) => type !== undefined);
@@ -39,13 +40,15 @@ const CONFIG_DEFAULTS = {
   approved_tag: "",
   rejected_tag: "",
   solved_tag: "",
+  archived_tag: "",
   slowmode: 0,
   auto_archive_hours: 0,
   duplicate_posts: false,
+  duplicate_grace_minutes: 60,
   rules: { ...RULE_DEFAULTS },
 };
 
-const POST_TAG_FIELDS = ["pending_tag", "approved_tag", "rejected_tag", "solved_tag"];
+const POST_TAG_FIELDS = ["pending_tag", "approved_tag", "rejected_tag", "solved_tag", "archived_tag"];
 
 const systemLine = (title, text) => `\`SYSTEM 128 // ${title}\` — ${text}`;
 
@@ -218,6 +221,30 @@ async function updateThreadTags(thread, updater, reason = "Post tags updated") {
   return next;
 }
 
+/**
+ * Move a post between configured state tags.
+ * @param {import("discord.js").ThreadChannel} thread
+ * @param {object} config
+ * @param {{ add?: string[], remove?: string[] }} fields state field names without `_tag`
+ * @param {string} reason
+ */
+async function applyPostTags(thread, config, { add = [], remove = [] }, reason = "Post tags updated") {
+  const parent = getForumParent(thread);
+  const addIds = add
+    .map((field) => resolveForumTag(parent, config?.[`${field}_tag`])?.id)
+    .filter(Boolean);
+  const removeIds = new Set(
+    remove.map((field) => resolveForumTag(parent, config?.[`${field}_tag`])?.id).filter(Boolean)
+  );
+  const current = [...(thread.appliedTags || [])];
+  const next = current.filter((id) => !removeIds.has(id));
+  for (const id of addIds) {
+    if (!next.includes(id)) next.push(id);
+  }
+  if (next.length === current.length && next.every((id, index) => id === current[index])) return;
+  await updateThreadTags(thread, () => next, reason).catch(() => {});
+}
+
 function moderatorLabel(moderator) {
   if (!moderator) return "System";
   return moderator.user?.tag || moderator.tag || moderator.username || String(moderator.id || moderator);
@@ -284,7 +311,7 @@ async function holdPostForReview(thread, starter, config, settings) {
   if (pendingTag) {
     await updateThreadTags(
       thread,
-      (tags) => [...tags, pendingTag.id],
+      (tags) => (tags.includes(pendingTag.id) ? tags : [...tags, pendingTag.id]),
       "Post pending review"
     ).catch(() => {});
   }
@@ -298,7 +325,7 @@ async function holdPostForReview(thread, starter, config, settings) {
     .setAuthor({ name: "SYSTEM 128 // FORUM REVIEW" })
     .setColor(EMBED_COLORS.WARNING)
     .setDescription(
-      `\`SYSTEM 128 // APPROVAL REQUIRED\` — a new forum post is waiting in the queue.\n\n` +
+      `\`SYSTEM 128 // APPROVAL REQUIRED\` — this post is awaiting moderator authorization.\n\n` +
         `**Post:** ${thread.toString()} — ${thread.name}\n` +
         `**Author:** <@${thread.ownerId}>\n` +
         `**Forum:** ${parent ? parent.toString() : "Unknown"}\n\n` +
@@ -306,52 +333,95 @@ async function holdPostForReview(thread, starter, config, settings) {
     )
     .addFields(
       { name: "Tags", value: appliedTagNames || "None", inline: true },
-      { name: "Approval", value: "Authorize or reject with the buttons below", inline: true }
+      { name: "Review", value: "A moderator will review this post. Approve or reject below; use Nudge Mods to ping staff in the mod log.", inline: true }
     )
     .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
 
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`post:approve:${thread.id}`)
-      .setLabel("Approve")
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`post:reject:${thread.id}`)
-      .setLabel("Reject")
-      .setStyle(ButtonStyle.Danger)
-  );
+  const row = buildReviewRow(thread.id);
 
-  let reviewSent = false;
-  const logChannel = settings?.modlog_channel
-    ? thread.guild.channels.cache.get(settings.modlog_channel) ||
-      (await thread.guild.channels.fetch(settings.modlog_channel).catch(() => null))
-    : null;
+  // Always post the review panel inside the new post thread so moderators can act there.
+  await thread.send({ embeds: [embed], components: [row] }).catch(() => {});
 
+  // If a modlog channel exists, send a second copy there for the review queue.
+  const logChannel = await fetchModLogChannel(thread.guild, settings);
   if (logChannel && logChannel.isTextBased?.()) {
-    try {
-      await logChannel.send({ embeds: [embed], components: [row] });
-      reviewSent = true;
-    } catch {
-      reviewSent = false;
-    }
+    await logChannel.send({ embeds: [embed], components: [row] }).catch(() => {});
   }
-
-  if (!reviewSent) {
-    await thread.send({ embeds: [embed], components: [row] }).catch(() => {});
-  } else {
-    await sendThreadNotice(
-      thread,
-      systemLine("FORUM REVIEW", `new post held for approval — review panel sent to ${logChannel}.`)
-    );
-  }
-
-  await thread.setLocked(true, "Post pending review").catch(() => {});
 
   await notifyPostAuthor(
     thread,
     `\`SYSTEM 128 // FORUM REVIEW\`\n> Your post **${thread.name}** in **${thread.guild.name}** is awaiting moderator approval.`
   );
+
+  await thread.setLocked(true, "Post pending review").catch(() => {});
+}
+
+function buildReviewRow(threadId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`post:approve:${threadId}`)
+      .setLabel("Approve")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`post:reject:${threadId}`)
+      .setLabel("Reject")
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`post:nudge:${threadId}`)
+      .setLabel("Nudge Mods")
+      .setStyle(ButtonStyle.Secondary)
+  );
+}
+
+function getModLogChannel(guild, settings) {
+  if (!settings?.modlog_channel) return null;
+  return (
+    guild.channels.cache.get(settings.modlog_channel) ||
+    guild.channels.cache.find((channel) => channel.id === settings.modlog_channel) ||
+    null
+  );
+}
+
+async function fetchModLogChannel(guild, settings) {
+  if (!settings?.modlog_channel) return null;
+  const cached = getModLogChannel(guild, settings);
+  if (cached) return cached;
+  return guild.channels.fetch(settings.modlog_channel).catch(() => null);
+}
+
+async function nudgeReviewModerators(thread, settings) {
+  const logChannel = await fetchModLogChannel(thread.guild, settings);
+  if (!logChannel || !logChannel.isTextBased?.()) {
+    return systemLine("FORUM REVIEW", "no modlog channel is configured, so moderators cannot be nudged there.");
+  }
+
+  const roleIds = Array.isArray(settings?.mod_roles) ? [...new Set(settings.mod_roles)] : [];
+  const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
+  const parent = getForumParent(thread);
+  const embed = new EmbedBuilder()
+    .setAuthor({ name: "SYSTEM 128 // FORUM REVIEW NUDGE" })
+    .setColor(EMBED_COLORS.WARNING)
+    .setDescription(
+      `\`SYSTEM 128 // REVIEW REQUESTED\` — a forum post is still waiting for moderator action.\n\n` +
+        `**Post:** ${thread.toString()} — ${thread.name}\n` +
+        `**Author:** <@${thread.ownerId || "0"}>\n` +
+        `**Forum:** ${parent ? parent.toString() : "Unknown"}\n` +
+        `**Waiting since:** <t:${Math.floor((thread.createdTimestamp || Date.now()) / 1000)}:R>`
+    )
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
+    .setTimestamp();
+
+  await logChannel
+    .send({
+      content: roleMentions ? `${roleMentions} — moderator review needed.` : "Moderator review needed.",
+      embeds: [embed],
+      components: [buildReviewRow(thread.id)],
+      allowedMentions: { roles: roleIds },
+    })
+    .catch(() => null);
+
+  return systemLine("FORUM REVIEW", `moderators nudged in ${logChannel}.`);
 }
 
 async function lockPost(thread, moderator, settings, reason) {
@@ -383,7 +453,12 @@ async function unlockPost(thread, moderator, settings, reason) {
 }
 
 async function archivePost(thread, moderator, settings, reason, options = {}) {
-  if (!options.deferArchive) await thread.setArchived(true, reason || "Post archived");
+  await ensureUnarchived(thread, "Post archive");
+  const config = getForumConfig(settings, thread.parentId) || {};
+  await applyPostTags(thread, config, { add: ["archived"], remove: ["pending"] }, "Post archived");
+  const text = systemLine("POST ARCHIVED", "this post has been archived and locked.");
+  if (options.announce !== false) await sendThreadNotice(thread, text);
+  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -392,11 +467,17 @@ async function archivePost(thread, moderator, settings, reason, options = {}) {
     action: "POST_ARCHIVE",
     reason: reason || "Post archived",
   });
-  return systemLine("POST ARCHIVED", `**${thread.name}** moved to the archive.`);
+  if (!options.deferArchive) {
+    await thread.setLocked(true, reason || "Post archived").catch(() => {});
+    await thread.setArchived(true, reason || "Post archived").catch(() => {});
+  }
+  return text;
 }
 
 async function reopenPost(thread, moderator, settings, reason) {
   await ensureUnarchived(thread, "Post reopen");
+  const config = getForumConfig(settings, thread.parentId) || {};
+  await applyPostTags(thread, config, { remove: ["archived"] }, "Post reopened");
   await thread.setLocked(false, "Post reopened").catch(() => {});
   await thread.setArchived(false, reason || "Post reopened").catch(() => {});
   await logPostAction({
@@ -407,13 +488,16 @@ async function reopenPost(thread, moderator, settings, reason) {
     action: "POST_REOPEN",
     reason: reason || "Post reopened",
   });
-  return systemLine("POST REOPENED", `**${thread.name}** restored to active.`);
+  return systemLine("POST REOPENED", "this post has been restored to active.");
 }
 
 async function closePost(thread, moderator, settings, reason, options = {}) {
   await ensureUnarchived(thread, "Post close");
-  await thread.setLocked(true, reason || "Post closed").catch(() => {});
-  if (!options.deferArchive) await thread.setArchived(true, reason || "Post closed");
+  const config = getForumConfig(settings, thread.parentId) || {};
+  await applyPostTags(thread, config, { add: ["archived"], remove: ["pending"] }, "Post closed");
+  const text = systemLine("POST CLOSED", "this post has been closed and archived.");
+  if (options.announce !== false) await sendThreadNotice(thread, text);
+  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -422,7 +506,11 @@ async function closePost(thread, moderator, settings, reason, options = {}) {
     action: "POST_CLOSE",
     reason: reason || "Post closed",
   });
-  return systemLine("POST CLOSED", `**${thread.name}** sealed and archived.`);
+  if (!options.deferArchive) {
+    await thread.setLocked(true, reason || "Post closed").catch(() => {});
+    await thread.setArchived(true, reason || "Post closed").catch(() => {});
+  }
+  return text;
 }
 
 async function pinPost(thread, moderator, settings, pinned) {
@@ -493,16 +581,11 @@ async function removePostTag(thread, moderator, settings, tagInput) {
 
 async function approvePost(thread, moderator, settings, reason, options = {}) {
   await ensureUnarchived(thread, "Post approved");
-  const parent = getForumParent(thread);
   const config = getForumConfig(settings, thread.parentId) || {};
-  const pendingTag = resolveForumTag(parent, config.pending_tag);
-  const approvedTag = resolveForumTag(parent, config.approved_tag);
-
-  const tags = [...(thread.appliedTags || [])].filter((id) => !pendingTag || id !== pendingTag.id);
-  if (approvedTag && !tags.includes(approvedTag.id)) tags.push(approvedTag.id);
-  await thread.setAppliedTags([...new Set(tags)], "Post approved").catch(() => {});
+  await applyPostTags(thread, config, { add: ["approved"], remove: ["pending", "archived"] }, "Post approved");
   await thread.setLocked(false, "Post approved").catch(() => {});
   await thread.setArchived(false, "Post approved").catch(() => {});
+  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
 
   if (options.announce !== false) {
     await sendThreadNotice(thread, `\`SYSTEM 128 // POST APPROVED\` — authorized by ${moderatorLabel(moderator)}.`);
@@ -525,23 +608,15 @@ async function approvePost(thread, moderator, settings, reason, options = {}) {
 async function rejectPost(thread, moderator, settings, reason, options = {}) {
   const finalReason = reason || "Post rejected";
   await ensureUnarchived(thread, "Post rejected");
-  const parent = getForumParent(thread);
   const config = getForumConfig(settings, thread.parentId) || {};
-  const pendingTag = resolveForumTag(parent, config.pending_tag);
-  const rejectedTag = resolveForumTag(parent, config.rejected_tag);
+  await applyPostTags(thread, config, { add: ["rejected", "archived"], remove: ["pending"] }, "Post rejected");
 
-  const tags = [...(thread.appliedTags || [])].filter((id) => !pendingTag || id !== pendingTag.id);
-  if (rejectedTag && !tags.includes(rejectedTag.id)) tags.push(rejectedTag.id);
-  await thread.setAppliedTags([...new Set(tags)], "Post rejected").catch(() => {});
-
-  if (options.announce !== false) {
-    await sendThreadNotice(
-      thread,
-      `\`SYSTEM 128 // POST REJECTED\` — rejected by ${moderatorLabel(moderator)}: ${finalReason}`
-    );
-  }
-  await thread.setLocked(true, finalReason).catch(() => {});
-  if (!options.deferArchive) await thread.setArchived(true, finalReason).catch(() => {});
+  const notice = systemLine(
+    "POST REJECTED",
+    `rejected by ${moderatorLabel(moderator)}: ${finalReason} — this post has been archived.`
+  );
+  if (options.announce !== false) await sendThreadNotice(thread, notice);
+  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
 
   await logPostAction({
     guild: thread.guild,
@@ -553,14 +628,19 @@ async function rejectPost(thread, moderator, settings, reason, options = {}) {
   });
   await notifyPostAuthor(
     thread,
-    `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected.\n> Reason: ${finalReason}`
+    `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected and archived.\n> Reason: ${finalReason}`
   );
-  return systemLine("POST REJECTED", `**${thread.name}** locked and archived.`);
+  if (!options.deferArchive) {
+    await thread.setLocked(true, finalReason).catch(() => {});
+    await thread.setArchived(true, finalReason).catch(() => {});
+  }
+  return systemLine("POST REJECTED", "this post has been rejected and archived.");
 }
 
 async function deletePost(thread, moderator, settings, reason) {
   const finalReason = reason || "Post deleted";
   const name = thread.name;
+  await resolveDuplicateCase(thread.id, "deleted", moderator).catch(() => {});
   await notifyPostAuthor(
     thread,
     `\`SYSTEM 128 // POST DELETED\`\n> Your post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
@@ -584,18 +664,12 @@ async function solvePost(thread, moderator, settings, options = {}) {
     return systemLine("FORUM CONFIG", "no solved tag is configured for this forum. Use `postconfig tag` first.");
   const solvedTag = resolveForumTag(parent, config.solved_tag);
   if (!solvedTag) return systemLine("FORUM CONFIG", "the configured solved tag no longer exists on this forum.");
-  const pendingTag = resolveForumTag(parent, config.pending_tag);
-  const tags = [...(thread.appliedTags || [])].filter((id) => !pendingTag || id !== pendingTag.id);
-  if (!tags.includes(solvedTag.id)) tags.push(solvedTag.id);
-  await updateThreadTags(thread, () => tags, "Post marked solved");
-  if (options.announce !== false) {
-    await sendThreadNotice(
-      thread,
-      `\`SYSTEM 128 // POST SOLVED\` — closed by ${moderatorLabel(moderator)}.`
-    );
-  }
-  await thread.setLocked(true, "Post solved").catch(() => {});
-  if (!options.deferArchive) await thread.setArchived(true, "Post solved").catch(() => {});
+  await ensureUnarchived(thread, "Post solved");
+  await applyPostTags(thread, config, { add: ["solved", "archived"], remove: ["pending"] }, "Post marked solved");
+  const notice = systemLine("POST SOLVED", `solved by ${moderatorLabel(moderator)} — this post has been archived.`);
+  if (options.announce !== false) await sendThreadNotice(thread, notice);
+  await resolveDuplicateCase(thread.id, "kept", moderator).catch(() => {});
+
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -605,7 +679,401 @@ async function solvePost(thread, moderator, settings, options = {}) {
     reason: "Post marked solved",
     extra: [{ name: "Tag", value: solvedTag.name, inline: true }],
   });
-  return systemLine("POST SOLVED", `**${thread.name}** marked as solved and archived.`);
+  if (!options.deferArchive) {
+    await thread.setLocked(true, "Post solved").catch(() => {});
+    await thread.setArchived(true, "Post solved").catch(() => {});
+  }
+  return systemLine("POST SOLVED", "this post has been marked as solved and archived.");
+}
+
+function postLinks(thread) {
+  const guildId = thread.guild.id;
+  return {
+    post: `https://discord.com/channels/${guildId}/${thread.id}`,
+    duplicate: (duplicateId) => `https://discord.com/channels/${guildId}/${duplicateId}`,
+  };
+}
+
+async function resolveDuplicateCase(threadId, status, moderator) {
+  try {
+    const caseDoc = await ForumPostCase.findOne({ thread_id: threadId, status: "pending" });
+    if (!caseDoc) return null;
+    caseDoc.status = status;
+    caseDoc.resolved_by = moderator?.id || "system";
+    caseDoc.resolved_at = new Date();
+    await caseDoc.save();
+    return caseDoc;
+  } catch {
+    return null;
+  }
+}
+
+async function clearDuplicateWarning(thread, caseDoc) {
+  if (!caseDoc?.warning_message_id) return;
+  const warning = await thread.messages.fetch(caseDoc.warning_message_id).catch(() => null);
+  if (warning) await warning.edit({ components: [] }).catch(() => {});
+}
+
+async function getPendingDuplicateCase(threadId) {
+  return ForumPostCase.findOne({ thread_id: threadId, status: "pending" }).catch(() => null);
+}
+
+async function notifyModerators(guild, settings, payload) {
+  const roleIds = Array.isArray(settings?.mod_roles) ? [...new Set(settings.mod_roles)] : [];
+  if (!roleIds.length) return;
+
+  const targets = new Map();
+  const seeAllMembers = async () => {
+    const members = await guild.members.fetch().catch(() => null);
+    if (!members) return;
+    for (const member of members.values()) {
+      if (!member.user?.bot && roleIds.some((roleId) => member.roles.cache.has(roleId))) {
+        targets.set(member.id, member);
+      }
+    }
+  };
+
+  for (const roleId of roleIds) {
+    const role = guild.roles.cache.get(roleId) || (await guild.roles.fetch(roleId).catch(() => null));
+    if (!role) continue;
+    if (!role.members.size) {
+      await seeAllMembers();
+      continue;
+    }
+    for (const member of role.members.values()) {
+      if (!member.user?.bot) targets.set(member.id, member);
+    }
+  }
+
+  for (const member of targets.values()) {
+    await member.send(payload).catch(() => {});
+  }
+}
+
+/**
+ * Put a duplicate forum post on a grace timer instead of deleting it immediately.
+ * @param {import("discord.js").ThreadChannel} thread
+ * @param {import("discord.js").Message} starter
+ * @param {object} config
+ * @param {object} settings
+ * @param {import("discord.js").ThreadChannel} duplicate
+ */
+async function flagDuplicateForumPost(thread, starter, config, settings, duplicate) {
+  const graceMinutes = Math.max(1, Math.min(10080, Number(config.duplicate_grace_minutes ?? 60) || 60));
+  const dueAt = new Date(Date.now() + graceMinutes * 60 * 1000);
+  const dueUnix = Math.floor(dueAt.getTime() / 1000);
+  const ownerId = thread.ownerId || starter.author?.id || "";
+  const links = postLinks(thread);
+  const duplicateUrl = links.duplicate(duplicate.id);
+  const duplicateLabel = `${duplicate.toString()} — ${duplicate.name || "Untitled"}`;
+
+  const embed = new EmbedBuilder()
+    .setAuthor({ name: "SYSTEM 128 // DUPLICATE DETECTED" })
+    .setColor(EMBED_COLORS.WARNING)
+    .setDescription(
+      `\`SYSTEM 128 // DUPLICATE SIGNAL\` — ${ownerId ? `<@${ownerId}>` : "post author"}, this post matches an existing post in this forum.\n\n` +
+        `**Duplicate of:** ${duplicateLabel} ([jump](${duplicateUrl}))\n` +
+        `**Deletion due:** <t:${dueUnix}:R> (<t:${dueUnix}:f>)\n\n` +
+        `Use **Appeal** if this was a mistake and convince the moderators. If no moderator acts or your appeal is not accepted, this post will be deleted automatically.`
+    )
+    .setFooter({ text: "SYSTEM 128 // DUPLICATE CONTROL" })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`post:appeal:${thread.id}`)
+      .setLabel("Appeal")
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  const warning = await thread
+    .send({
+      content: ownerId ? `<@${ownerId}> — duplicate post detected. Review the notice below.` : undefined,
+      embeds: [embed],
+      components: [row],
+      allowedMentions: { users: ownerId ? [ownerId] : [] },
+    })
+    .catch(() => null);
+
+  const caseDoc = await ForumPostCase.findOneAndUpdate(
+    { thread_id: thread.id },
+    {
+      guild_id: thread.guild.id,
+      channel_id: thread.parentId || "",
+      thread_id: thread.id,
+      owner_id: ownerId,
+      duplicate_thread_id: duplicate.id,
+      warning_message_id: warning?.id || "",
+      status: "pending",
+      due_at: dueAt,
+      grace_minutes: graceMinutes,
+      appeal: "",
+      appealed_at: null,
+      reminded_at: null,
+      resolved_by: null,
+      resolved_at: null,
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).catch(() => null);
+
+  await notifyPostAuthor(
+    thread,
+    `\`SYSTEM 128 // DUPLICATE DETECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** matches an existing post: ${duplicateUrl}\n> It will be deleted <t:${dueUnix}:R> unless you appeal or a moderator acts.\n> Post: ${links.post}`
+  );
+
+  return caseDoc;
+}
+
+async function keepDuplicatePost(thread, moderator, settings) {
+  const caseDoc = await resolveDuplicateCase(thread.id, "kept", moderator);
+  if (!caseDoc) return systemLine("DUPLICATE CONTROL", "no pending duplicate case for this post.");
+  await clearDuplicateWarning(thread, caseDoc);
+  await thread.setLocked(false, "Duplicate cleared").catch(() => {});
+  await sendThreadNotice(
+    thread,
+    systemLine("DUPLICATE CLEARED", `this post was kept by ${moderatorLabel(moderator)}.`)
+  );
+  await logPostAction({
+    guild: thread.guild,
+    settings,
+    thread,
+    moderator,
+    action: "POST_DUPLICATE_KEEP",
+    reason: "Duplicate appeal accepted / post kept",
+  });
+  await notifyPostAuthor(
+    thread,
+    `\`SYSTEM 128 // DUPLICATE CLEARED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was kept by a moderator.`
+  );
+  return systemLine("DUPLICATE CLEARED", `**${thread.name}** kept.`);
+}
+
+async function deleteDuplicateNow(thread, moderator, settings, reason) {
+  const finalReason = reason || "Duplicate post";
+  const caseDoc = await resolveDuplicateCase(thread.id, "deleted", moderator);
+  if (!caseDoc) return systemLine("DUPLICATE CONTROL", "no pending duplicate case for this post.");
+  const name = thread.name;
+  await notifyPostAuthor(
+    thread,
+    `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
+  );
+  await logPostAction({
+    guild: thread.guild,
+    settings,
+    thread,
+    moderator,
+    action: "POST_DUPLICATE_DELETE",
+    reason: finalReason,
+  });
+  await thread.delete(finalReason).catch(() => {});
+  return systemLine("DUPLICATE REMOVED", `**${name}** deleted.`);
+}
+
+async function submitDuplicateAppeal(thread, caseDoc, appealText, settings) {
+  const appeal = String(appealText || "").trim().slice(0, 1000);
+  if (!appeal) return systemLine("APPEAL ERROR", "appeal text cannot be empty.");
+  caseDoc.appeal = appeal;
+  caseDoc.appealed_at = new Date();
+  await caseDoc.save();
+
+  const dueUnix = Math.floor(new Date(caseDoc.due_at).getTime() / 1000);
+  const links = postLinks(thread);
+  const roleIds = Array.isArray(settings?.mod_roles) ? settings.mod_roles : [];
+  const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
+
+  const embed = new EmbedBuilder()
+    .setAuthor({ name: "SYSTEM 128 // DUPLICATE APPEAL" })
+    .setColor(EMBED_COLORS.WARNING)
+    .setDescription(
+      `\`SYSTEM 128 // APPEAL RECEIVED\` — a member is contesting a duplicate post deletion.\n\n` +
+        `**Post:** ${thread.toString()} — ${thread.name} ([jump](${links.post}))\n` +
+        `**Owner:** <@${thread.ownerId}>\n` +
+        `**Duplicate of:** ${
+          caseDoc.duplicate_thread_id
+            ? `[Open duplicate post](${links.duplicate(caseDoc.duplicate_thread_id)})`
+            : "Unknown"
+        }\n` +
+        `**Deletion due:** <t:${dueUnix}:R> (<t:${dueUnix}:f>)\n\n` +
+        `**Appeal:**\n${appeal.slice(0, 1024)}`
+    )
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`post:dupkeep:${thread.id}`)
+      .setLabel("Keep Post")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`post:dupdelete:${thread.id}`)
+      .setLabel("Delete Now")
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  const payload = {
+    content: roleMentions ? `${roleMentions} — duplicate appeal needs review.` : "Duplicate appeal needs review.",
+    embeds: [embed],
+    components: [row],
+    allowedMentions: { roles: roleIds },
+  };
+
+  let sentToModLog = false;
+  const logChannel = settings?.modlog_channel
+    ? thread.guild.channels.cache.get(settings.modlog_channel) ||
+      (await thread.guild.channels.fetch(settings.modlog_channel).catch(() => null))
+    : null;
+  if (logChannel && logChannel.isTextBased?.()) {
+    try {
+      await logChannel.send(payload);
+      sentToModLog = true;
+    } catch {
+      sentToModLog = false;
+    }
+  }
+  if (!sentToModLog) {
+    await thread
+      .send({
+        content: roleMentions || "Moderators — duplicate appeal needs review.",
+        embeds: [embed],
+        components: [row],
+        allowedMentions: { roles: roleIds },
+      })
+      .catch(() => {});
+  }
+
+  await clearDuplicateWarning(thread, caseDoc);
+  await sendThreadNotice(
+    thread,
+    systemLine(
+      "APPEAL RECEIVED",
+      `appeal submitted by <@${thread.ownerId || "unknown"}> — moderators have been notified.`
+    )
+  );
+  await notifyModerators(thread.guild, settings, {
+    content:
+      `\`SYSTEM 128 // DUPLICATE APPEAL\` — new appeal for **${thread.name}** in **${thread.guild.name}**.\n` +
+      `> ${appeal.slice(0, 500)}\n` +
+      `> Deletion due <t:${dueUnix}:R>\n` +
+      `> Post: ${links.post}`,
+    embeds: [embed],
+  });
+
+  return systemLine("APPEAL RECEIVED", "your appeal was sent to the moderators.");
+}
+
+/**
+ * Process pending duplicate-post grace timers: remind moderators before expiry and delete expired posts.
+ * @param {import("@src/structures").BotClient} client
+ */
+async function sweepDuplicateForumCases(client) {
+  const { getSettings } = require("@schemas/Guild");
+  const now = Date.now();
+  const horizon = new Date(now + 10 * 60 * 1000);
+  const cases = await ForumPostCase.find({
+    status: "pending",
+    due_at: { $lte: horizon },
+  }).catch(() => []);
+
+  for (const caseDoc of cases) {
+    const guild = client.guilds.cache.get(caseDoc.guild_id);
+    if (!guild) continue;
+    const settings = await getSettings(guild).catch(() => null);
+    if (!settings) continue;
+    const due = new Date(caseDoc.due_at).getTime();
+    const remaining = due - now;
+
+    if (remaining <= 0) {
+      const claimed = await ForumPostCase.findOneAndUpdate(
+        { _id: caseDoc._id, status: "pending" },
+        { status: "deleted", resolved_by: "system", resolved_at: new Date() },
+        { new: true }
+      ).catch(() => null);
+      if (!claimed) continue;
+
+      const thread = await guild.channels.fetch(caseDoc.thread_id).catch(() => null);
+      if (!thread || !thread.isThread?.()) continue;
+      const links = postLinks(thread);
+      await notifyPostAuthor(
+        thread,
+        `\`SYSTEM 128 // DUPLICATE REMOVED\`\n> Your duplicate post **${thread.name}** in **${guild.name}** was deleted because the appeal window expired.\n> Post: ${links.post}`
+      );
+      await logPostAction({
+        guild,
+        settings,
+        thread,
+        moderator: guild.members.me,
+        action: "POST_DUPLICATE_DELETE_AUTO",
+        reason: "Duplicate post — appeal window expired with no moderator action",
+      });
+      await thread.delete("Duplicate post — appeal window expired").catch(() => {});
+      continue;
+    }
+
+    const graceMinutes = Number(caseDoc.grace_minutes || 60);
+    const remindMs = Math.min(10, Math.max(1, graceMinutes / 2)) * 60 * 1000;
+    if (remaining <= remindMs && !caseDoc.reminded_at) {
+      const claimed = await ForumPostCase.findOneAndUpdate(
+        { _id: caseDoc._id, status: "pending", reminded_at: null },
+        { reminded_at: new Date() },
+        { new: true }
+      ).catch(() => null);
+      if (!claimed) continue;
+
+      const thread = await guild.channels.fetch(caseDoc.thread_id).catch(() => null);
+      const minutes = Math.max(1, Math.ceil(remaining / 60000));
+      const links = thread
+        ? postLinks(thread)
+        : { post: `https://discord.com/channels/${guild.id}/${caseDoc.thread_id}` };
+      const roleIds = Array.isArray(settings?.mod_roles) ? [...new Set(settings.mod_roles)] : [];
+      const roleMentions = roleIds.map((id) => `<@&${id}>`).join(" ");
+      const embed = new EmbedBuilder()
+        .setAuthor({ name: "SYSTEM 128 // DUPLICATE WINDOW CLOSING" })
+        .setColor(EMBED_COLORS.WARNING)
+        .setDescription(
+          `\`SYSTEM 128 // ACTION REQUIRED\` — a duplicate post is about to be deleted automatically.\n\n` +
+            `**Post:** ${thread ? `${thread.toString()} — ` : ""}${thread?.name || "forum post"}\n` +
+            `**Owner:** <@${caseDoc.owner_id || "0"}>\n` +
+            `**Deletion due:** <t:${Math.floor(due / 1000)}:R> (~${minutes} min)\n` +
+            `**Appeal:** ${caseDoc.appeal ? `Pending — ${caseDoc.appeal.slice(0, 500)}` : "No appeal was submitted."}\n` +
+            `**Link:** ${links.post}`
+        )
+        .setFooter({ text: "SYSTEM 128 // MODERATION" })
+        .setTimestamp();
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`post:dupkeep:${caseDoc.thread_id}`)
+          .setLabel("Keep Post")
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`post:dupdelete:${caseDoc.thread_id}`)
+          .setLabel("Delete Now")
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      const logChannel = await fetchModLogChannel(guild, settings);
+      if (logChannel && logChannel.isTextBased?.()) {
+        await logChannel
+          .send({
+            content: roleMentions
+              ? `${roleMentions} — duplicate post deletion is approaching.`
+              : "Duplicate post deletion is approaching.",
+            embeds: [embed],
+            components: [row],
+            allowedMentions: { roles: roleIds },
+          })
+          .catch(() => {});
+      }
+
+      await notifyModerators(guild, settings, {
+        content:
+          `\`SYSTEM 128 // DUPLICATE WINDOW CLOSING\` — **${thread?.name || "forum post"}** in **${guild.name}** will be deleted in ~${minutes} min unless a moderator acts.\n` +
+          `> ${caseDoc.appeal ? "Appeal is pending review." : "No appeal was submitted."}\n` +
+          `> Post: ${links.post}`,
+        embeds: [embed],
+      });
+    }
+  }
 }
 
 function formatForumConfig(config, guild) {
@@ -635,9 +1103,10 @@ function formatForumConfig(config, guild) {
     `Title length: ${title === "OFF" ? "OFF" : `${title} characters`}`,
     `Slowmode: ${config.slowmode > 0 ? `${config.slowmode}s on new posts` : "OFF"}`,
     `Auto-close: ${config.auto_archive_hours > 0 ? `close after ${config.auto_archive_hours}h of inactivity` : "OFF"}`,
-    `Duplicate posts: ${config.duplicate_posts ? "ON — scans the whole forum (all active + archived posts) and blocks matching title or starter text" : "OFF"}`,
+    `Duplicate posts: ${config.duplicate_posts ? "ON — scans the whole forum (all active + archived posts) and flags matching title or starter text" : "OFF"}`,
+    `Duplicate grace: ${config.duplicate_posts ? `${config.duplicate_grace_minutes || 60} minute(s) before an unappealed duplicate is auto-deleted` : "OFF"}`,
     `Rules: ${enabledRules}`,
-    `Tags: pending=${getTagName(parent, config.pending_tag)}, approved=${getTagName(parent, config.approved_tag)}, rejected=${getTagName(parent, config.rejected_tag)}, solved=${getTagName(parent, config.solved_tag)}`,
+    `Tags: pending=${getTagName(parent, config.pending_tag)}, approved=${getTagName(parent, config.approved_tag)}, rejected=${getTagName(parent, config.rejected_tag)}, solved=${getTagName(parent, config.solved_tag)}, archived=${getTagName(parent, config.archived_tag)}`,
   ].join("\n");
 }
 
@@ -670,6 +1139,19 @@ async function sweepInactiveForumPosts(client) {
       if (lastActivity > cutoff) continue;
 
       try {
+        await applyPostTags(
+          thread,
+          { ...CONFIG_DEFAULTS, ...config },
+          { add: ["archived"], remove: ["pending"] },
+          "Inactive forum post"
+        );
+        await sendThreadNotice(
+          thread,
+          systemLine(
+            "POST ARCHIVED",
+            "this post was auto-archived after inactivity and is now locked."
+          )
+        );
         await logPostAction({
           guild,
           settings,
@@ -705,6 +1187,7 @@ module.exports = {
   resolveForumTag,
   getTagName,
   holdPostForReview,
+  nudgeReviewModerators,
   lockPost,
   unlockPost,
   archivePost,
@@ -718,6 +1201,12 @@ module.exports = {
   rejectPost,
   deletePost,
   solvePost,
+  flagDuplicateForumPost,
+  keepDuplicatePost,
+  deleteDuplicateNow,
+  submitDuplicateAppeal,
+  getPendingDuplicateCase,
+  sweepDuplicateForumCases,
   logPostAction,
   notifyPostAuthor,
   formatForumConfig,

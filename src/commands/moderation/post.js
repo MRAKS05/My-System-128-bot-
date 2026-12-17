@@ -217,7 +217,10 @@ module.exports = {
     });
 
     await message.safeReply(response);
-    if (deferArchive) await thread.setArchived(true, "Post moderated").catch(() => {});
+    if (deferArchive) {
+      await thread.setLocked(true, "Post moderated").catch(() => {});
+      await thread.setArchived(true, "Post moderated").catch(() => {});
+    }
   },
 
   async interactionRun(interaction, data) {
@@ -246,7 +249,10 @@ module.exports = {
     });
 
     await interaction.followUp(response);
-    if (deferArchive) await thread.setArchived(true, "Post moderated").catch(() => {});
+    if (deferArchive) {
+      await thread.setLocked(true, "Post moderated").catch(() => {});
+      await thread.setArchived(true, "Post moderated").catch(() => {});
+    }
   },
 };
 

@@ -63,6 +63,15 @@ module.exports = async (client, interaction) => {
     return forumPostHandler.handleButton(interaction);
   }
 
+  // Forum post duplicate appeal modal
+  if (
+    typeof interaction.customId === "string" &&
+    interaction.customId.startsWith("post:") &&
+    interaction.isModalSubmit()
+  ) {
+    return forumPostHandler.handleModal(interaction);
+  }
+
   // Reaction role panels (buttons / select menus)
   if (typeof interaction.customId === "string" && interaction.customId.startsWith("rr:")) {
     if (interaction.isButton()) return reactionRoleHandler.handleButton(interaction);

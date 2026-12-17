@@ -12,6 +12,7 @@ const CHOICES_TAG_FIELD = [
   { name: "approved", value: "approved" },
   { name: "rejected", value: "rejected" },
   { name: "solved", value: "solved" },
+  { name: "archived", value: "archived" },
 ];
 
 const CHOICES_RULE = ForumPosts.RULE_KEYS.map((key) => ({ name: key, value: key }));
@@ -48,20 +49,22 @@ const HELP_TEXT = [
   "- `title <channel> <min> <max>` — require the post title to be between min and max characters (0 = off)",
   "- `slowmode <channel> <seconds|off>` — set a default slowmode on newly created posts",
   "- `autoclose <channel> <hours|off>` — auto-close posts after this many hours of inactivity",
-  "- `approval <channel> <on|off>` — hold new posts with a pending tag + lock until a moderator approves or rejects them",
-  "- `duplicates <channel> <on|off>` — block duplicate posts anywhere in this forum (checks ALL active and archived posts by title or starter message)",
-  "- `tag <channel> <pending|approved|rejected|solved> <tag|off>` — choose which forum tag is used for each state",
+  "- `approval <channel> <on|off>` — post a review panel in each new post (Approve / Reject / Nudge Mods); locked until approved",
+  "- `duplicates <channel> <on|off>` — flag duplicate posts in the whole forum; owner is warned, can appeal, then it auto-deletes",
+  "- `duplicategrace <channel> <minutes>` — minutes before an unappealed duplicate is auto-deleted (default 60)",
+  "- `tag <channel> <pending|approved|rejected|solved|archived> <tag|off>` — choose forum tags; `archived` is applied when posts are archived/closed/rejected/solved",
   "",
-  "**Automod rule toggles (checked on new posts only; OFF by default)**",
+  "**Automod rule toggles (new posts only; OFF by default)**",
   RULE_LIST,
-  "- `rules <channel>` — show the ON/OFF state and meaning of each rule",
+  "- `rules <channel>` — show each rule's ON/OFF state and meaning",
   "- `rule <channel> <rule> <on|off>` — turn one rule on or off",
   "",
   "Examples:",
   "`postconfig add #media`",
-  "`postconfig media #media on`",
-  "`postconfig rule #media badwords on`",
+  "`postconfig approval #media on`",
   "`postconfig duplicates #media on`",
+  "`postconfig duplicategrace #media 60`",
+  "`postconfig tag #media archived Archived`",
 ].join("\n");
 
 const SETTING_NOTES = {
@@ -83,8 +86,10 @@ const SETTING_NOTES = {
     v > 0 ? `inactive posts will be auto-closed after ${v} hour(s)` : "auto-close on inactivity is now off",
   duplicate_posts: (v) =>
     v
-      ? "duplicate-post detection is ON: every new post is compared (title and starter text) against ALL active and archived posts in this forum"
+      ? "duplicate-post detection is ON: matching posts get an owner mention, duplicate link, appeal button, and auto-delete timer (set the timer with `duplicategrace`)"
       : "duplicate-post detection is now OFF",
+  duplicate_grace_minutes: (v) =>
+    `duplicate posts now get **${v} minute(s)** to be appealed before auto-deletion (moderators are DM'd and warned in the mod log as time runs out)`,
 };
 
 const CHANNEL_OPTION = {
@@ -117,13 +122,14 @@ module.exports = {
       { trigger: "media <channel> <on|off>", description: "require an image, video, or link in every new post" },
       { trigger: "tags <channel> <min>", description: "require at least N forum tags on new posts (0 = off)" },
       { trigger: "approval <channel> <on|off>", description: "hold new posts locked with a pending tag until a mod approves/rejects" },
-      { trigger: "tag <channel> <pending|approved|rejected|solved> <tag|off>", description: "choose which forum tag is applied for each post state" },
+      { trigger: "tag <channel> <pending|approved|rejected|solved|archived> <tag|off>", description: "choose which forum tag is applied for each post state" },
       { trigger: "title <channel> <min> <max>", description: "set allowed title length range in characters (0 = off)" },
       { trigger: "slowmode <channel> <seconds|off>", description: "set default slowmode applied to newly created posts" },
       { trigger: "autoclose <channel> <hours|off>", description: "auto-close posts after N hours of inactivity" },
       { trigger: "rule <channel> <rule> <on|off>", description: "toggle one automod rule for new posts (see `rules`)" },
       { trigger: "rules <channel>", description: "show each automod rule's ON/OFF state and what it checks" },
-      { trigger: "duplicates <channel> <on|off>", description: "block duplicate posts anywhere in the channel (whole forum scan)" },
+      { trigger: "duplicates <channel> <on|off>", description: "flag duplicate posts anywhere in the channel (whole forum scan)" },
+      { trigger: "duplicategrace <channel> <minutes>", description: "minutes before an unappealed duplicate is auto-deleted (default 60)" },
     ],
   },
   slashCommand: {
@@ -215,7 +221,7 @@ module.exports = {
       },
       {
         name: "tag",
-        description: "choose which existing forum tag is used for pending/approved/rejected/solved posts",
+        description: "choose which existing forum tag is used for pending/approved/rejected/solved/archived posts",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
@@ -320,16 +326,32 @@ module.exports = {
       },
       {
         name: "duplicates",
-        description: "block duplicate posts anywhere in the channel (scans all active + archived posts)",
+        description: "flag duplicate posts anywhere in the channel (scans all active + archived posts)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           CHANNEL_OPTION,
           {
             name: "status",
-            description: "ON = block posts matching any existing post title/starter text, OFF = allow",
+            description: "ON = flag matching posts for grace-period appeal, OFF = allow",
             type: ApplicationCommandOptionType.String,
             required: true,
             choices: CHOICES_ON_OFF,
+          },
+        ],
+      },
+      {
+        name: "duplicategrace",
+        description: "minutes before an unappealed duplicate is auto-deleted (default 60)",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          CHANNEL_OPTION,
+          {
+            name: "minutes",
+            description: "grace period in minutes before auto-deletion (1-10080)",
+            type: ApplicationCommandOptionType.Integer,
+            required: true,
+            min_value: 1,
+            max_value: 10080,
           },
         ],
       },
@@ -370,13 +392,13 @@ module.exports = {
     } else if (sub === "tag") {
       if (args.length < 4)
         return message.safeReply(
-          `Usage: \`${data.prefix}postconfig tag <channel> <pending|approved|rejected|solved> <tag|off>\``
+          `Usage: \`${data.prefix}postconfig tag <channel> <pending|approved|rejected|solved|archived> <tag|off>\``
         );
       const resolved = resolveChannels(message.guild, args[1], ForumPosts.FORUM_TYPES);
       if (!resolved.found.length) return message.safeReply(`No forum channel found matching: ${args[1]}`);
       const field = String(args[2] || "").toLowerCase();
-      if (!["pending", "approved", "rejected", "solved"].includes(field))
-        return message.safeReply("Tag field must be `pending`, `approved`, `rejected` or `solved`.");
+      if (!["pending", "approved", "rejected", "solved", "archived"].includes(field))
+        return message.safeReply("Tag field must be `pending`, `approved`, `rejected`, `solved` or `archived`.");
       const value = args.slice(3).join(" ").trim();
       response = await editTag(resolved.found[0], settings, field, value);
     } else if (sub === "title") {
@@ -433,6 +455,17 @@ module.exports = {
       const boolValue = parseOnOff(args[2]);
       if (boolValue === null) return message.safeReply("Status must be `on` or `off`.");
       response = await editConfig(resolved.found[0], settings, "duplicate_posts", boolValue);
+    } else if (sub === "duplicategrace" || sub === "grace") {
+      if (args.length < 3)
+        return message.safeReply(
+          `Usage: \`${data.prefix}postconfig duplicategrace <channel> <minutes>\``
+        );
+      const resolved = resolveChannels(message.guild, args[1], ForumPosts.FORUM_TYPES);
+      if (!resolved.found.length) return message.safeReply(`No forum channel found matching: ${args[1]}`);
+      const minutes = Number.parseInt(args[2], 10);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080)
+        return message.safeReply("Duplicate grace must be between 1 and 10080 minutes.");
+      response = await editConfig(resolved.found[0], settings, "duplicate_grace_minutes", minutes);
     } else {
       response = ForumPosts.systemLine(
         "FORUM CONFIG",
@@ -509,6 +542,13 @@ module.exports = {
         settings,
         "duplicate_posts",
         interaction.options.getString("status") === "ON"
+      );
+    } else if (sub === "duplicategrace") {
+      response = await editConfig(
+        interaction.options.getChannel("channel"),
+        settings,
+        "duplicate_grace_minutes",
+        interaction.options.getInteger("minutes")
       );
     } else {
       response = ForumPosts.systemLine(
@@ -612,7 +652,11 @@ async function showRules(channel, settings) {
   );
   return (
     `\`SYSTEM 128 // FORUM RULES\` — ${channel}\n` +
-    `Duplicate posts: ${plain.duplicate_posts ? "ON — blocks matching title/starter text anywhere in this forum (all active + archived posts)" : "OFF"}\n` +
+    `Duplicate posts: ${
+      plain.duplicate_posts
+        ? `ON — whoever posts a matching title/starter gets a warning, appeal button, and ${plain.duplicate_grace_minutes || 60} minute grace period before auto-deletion`
+        : "OFF"
+    }\n` +
     lines.join("\n")
   ).slice(0, 1950);
 }

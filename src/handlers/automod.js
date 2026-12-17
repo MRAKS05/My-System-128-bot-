@@ -8,12 +8,7 @@ const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
 const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
-const {
-  getForumConfig,
-  isForumStarter,
-  hasPostMedia,
-  findDuplicateForumPost,
-} = require("@helpers/ForumPosts");
+const { getForumConfig, isForumStarter, hasPostMedia } = require("@helpers/ForumPosts");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
@@ -371,19 +366,6 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       fields.push({ name: "Media Required", value: "✓", inline: true });
       shouldDelete = true;
       strikesTotal += 1;
-    }
-
-    if (forumConfig.duplicate_posts) {
-      const duplicate = await findDuplicateForumPost(forumThread, forumConfig).catch(() => null);
-      if (duplicate) {
-        fields.push({
-          name: "Duplicate Post",
-          value: `${duplicate.toString()} (${(duplicate.name || "Untitled").slice(0, 80)})`,
-          inline: true,
-        });
-        shouldDelete = true;
-        strikesTotal += 1;
-      }
     }
   }
 

@@ -77,13 +77,18 @@ module.exports = class BotClient extends Client {
     // Discord Together
     this.discordTogether = new DiscordTogether(this);
 
-    // Forum post auto-close sweep
+    // Forum post auto-close and duplicate grace-timer sweeps
     if (this.config.AUTOMOD.ENABLED) {
-      const { sweepInactiveForumPosts } = require("@helpers/ForumPosts");
-      const timer = setInterval(() => {
+      const { sweepInactiveForumPosts, sweepDuplicateForumCases } = require("@helpers/ForumPosts");
+      const closeTimer = setInterval(() => {
         sweepInactiveForumPosts(this).catch(() => {});
       }, 5 * 60 * 1000);
-      timer.unref?.();
+      closeTimer.unref?.();
+
+      const duplicateTimer = setInterval(() => {
+        sweepDuplicateForumCases(this).catch(() => {});
+      }, 60 * 1000);
+      duplicateTimer.unref?.();
     }
   }
 
