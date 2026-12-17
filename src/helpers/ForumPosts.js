@@ -13,6 +13,21 @@ const { addModLogToDb } = require("@schemas/ModLog");
 const GUILD_MEDIA = ChannelType.GuildMedia ?? 16;
 const FORUM_TYPES = [ChannelType.GuildForum, GUILD_MEDIA].filter((type) => type !== undefined);
 
+const RULE_KEYS = [
+  "badwords",
+  "links",
+  "invites",
+  "spam",
+  "attachments",
+  "duplicates",
+  "caps",
+  "zalgo",
+  "mentions",
+  "lines",
+];
+
+const RULE_DEFAULTS = Object.fromEntries(RULE_KEYS.map((key) => [key, false]));
+
 const CONFIG_DEFAULTS = {
   enabled: true,
   media_only: false,
@@ -26,9 +41,14 @@ const CONFIG_DEFAULTS = {
   solved_tag: "",
   slowmode: 0,
   auto_archive_hours: 0,
+  duplicate_posts: false,
+  duplicate_window_hours: 24,
+  rules: { ...RULE_DEFAULTS },
 };
 
 const POST_TAG_FIELDS = ["pending_tag", "approved_tag", "rejected_tag", "solved_tag"];
+
+const systemLine = (title, text) => `\`SYSTEM 128 // ${title}\` — ${text}`;
 
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|mp4|mov|webm|mkv|avi)$/i;
 
@@ -72,7 +92,11 @@ function getForumConfig(settings, channelId) {
   if (!entry) return null;
   const plain = toPlain(entry);
   if (plain.enabled === false) return null;
-  return { ...CONFIG_DEFAULTS, ...plain };
+  return {
+    ...CONFIG_DEFAULTS,
+    ...plain,
+    rules: { ...RULE_DEFAULTS, ...(plain.rules || {}) },
+  };
 }
 
 function hasPostMedia(message) {
@@ -83,6 +107,68 @@ function hasPostMedia(message) {
   }
   if (containsLink(message.content || "")) return true;
   return false;
+}
+
+function normalizeForumText(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Find an existing active/archived forum post with the same normalized title or starter content.
+ * @param {import("discord.js").ThreadChannel} thread
+ * @param {object} config
+ */
+async function findDuplicateForumPost(thread, config) {
+  const parent = getForumParent(thread);
+  if (!parent) return null;
+
+  const windowHours = Number(config.duplicate_window_hours ?? 24);
+  const cutoff = windowHours > 0 ? Date.now() - windowHours * 60 * 60 * 1000 : 0;
+  const candidates = new Map();
+
+  const active = await thread.guild.fetchActiveThreads().catch(() => null);
+  if (active?.threads) {
+    for (const candidate of active.threads.values()) {
+      if (candidate.parentId !== parent.id || candidate.id === thread.id) continue;
+      if ((candidate.createdTimestamp || 0) < cutoff) continue;
+      candidates.set(candidate.id, candidate);
+    }
+  }
+
+  const archived = await parent.threads?.fetchArchived?.({ limit: 100 }).catch(() => null);
+  if (archived?.threads) {
+    for (const candidate of archived.threads.values()) {
+      if (candidate.parentId !== parent.id || candidate.id === thread.id) continue;
+      if ((candidate.createdTimestamp || 0) < cutoff) continue;
+      candidates.set(candidate.id, candidate);
+    }
+  }
+
+  const recent = [...candidates.values()]
+    .sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0))
+    .slice(0, 50);
+  if (!recent.length) return null;
+
+  const newTitle = normalizeForumText(thread.name);
+  const newStarter = await thread.fetchStarterMessage().catch(() => null);
+  const newContent = normalizeForumText(newStarter?.content || "");
+
+  for (const candidate of recent) {
+    if (newTitle && normalizeForumText(candidate.name) === newTitle) return candidate;
+  }
+
+  if (newContent.length >= 10) {
+    for (const candidate of recent) {
+      const starter = await candidate.fetchStarterMessage().catch(() => null);
+      if (normalizeForumText(starter?.content || "") === newContent) return candidate;
+    }
+  }
+
+  return null;
 }
 
 function resolveForumTag(forumChannel, input) {
@@ -128,16 +214,18 @@ async function logPostAction({ guild, settings, thread, moderator, action, reaso
   try {
     const parent = getForumParent(thread);
     const replyCount = typeof thread.messageCount === "number" ? `\n**Messages:** ${thread.messageCount}` : "";
+    const title = action.replace(/^POST_/, "").toLowerCase();
     const embed = new EmbedBuilder()
-      .setAuthor({ name: `Post Moderation - ${action.replace(/^POST_/, "")}` })
+      .setAuthor({ name: `SYSTEM 128 // POST ${title.toUpperCase()}` })
       .setColor(EMBED_COLORS.BOT_EMBED)
       .setDescription(
-        `**Post:** ${thread.toString()} (${thread.name || "Untitled"})\n` +
+        `\`SYSTEM 128 // POST MODERATION\` — ${title} recorded.\n\n` +
+          `**Post:** ${thread.toString()} (${thread.name || "Untitled"})\n` +
           `**Forum:** ${parent ? parent.toString() : "Unknown"}\n` +
           `**Author:** <@${thread.ownerId || "0"}>${replyCount}` +
           (reason ? `\n**Reason:** ${reason}` : "")
       )
-      .setFooter({ text: `By ${moderatorLabel(moderator)} | ${moderatorId(moderator)}` })
+      .setFooter({ text: `SYSTEM 128 // MODERATION • ${moderatorLabel(moderator)} | ${moderatorId(moderator)}` })
       .setTimestamp();
 
     if (extra.length) embed.addFields(extra);
@@ -190,18 +278,20 @@ async function holdPostForReview(thread, starter, config, settings) {
     .join(", ");
 
   const embed = new EmbedBuilder()
-    .setAuthor({ name: "Forum Post Pending Review" })
+    .setAuthor({ name: "SYSTEM 128 // FORUM REVIEW" })
     .setColor(EMBED_COLORS.WARNING)
     .setDescription(
-      `**Post:** ${thread.toString()} — ${thread.name}\n` +
+      `\`SYSTEM 128 // APPROVAL REQUIRED\` — a new forum post is waiting in the queue.\n\n` +
+        `**Post:** ${thread.toString()} — ${thread.name}\n` +
         `**Author:** <@${thread.ownerId}>\n` +
         `**Forum:** ${parent ? parent.toString() : "Unknown"}\n\n` +
         `${(starter.content || "*No text content*").slice(0, 1000)}`
     )
     .addFields(
       { name: "Tags", value: appliedTagNames || "None", inline: true },
-      { name: "Approval", value: "Use the buttons below", inline: true }
+      { name: "Approval", value: "Authorize or reject with the buttons below", inline: true }
     )
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
@@ -238,7 +328,7 @@ async function holdPostForReview(thread, starter, config, settings) {
 
   await notifyPostAuthor(
     thread,
-    `Your post **${thread.name}** in **${thread.guild.name}** is awaiting moderator approval.`
+    `\`SYSTEM 128 // FORUM REVIEW\`\n> Your post **${thread.name}** in **${thread.guild.name}** is awaiting moderator approval.`
   );
 }
 
@@ -253,7 +343,7 @@ async function lockPost(thread, moderator, settings, reason) {
     action: "POST_LOCK",
     reason: reason || "Post locked",
   });
-  return `Post **${thread.name}** locked.`;
+  return systemLine("POST LOCKED", `**${thread.name}** is now locked.`);
 }
 
 async function unlockPost(thread, moderator, settings, reason) {
@@ -267,7 +357,7 @@ async function unlockPost(thread, moderator, settings, reason) {
     action: "POST_UNLOCK",
     reason: reason || "Post unlocked",
   });
-  return `Post **${thread.name}** unlocked.`;
+  return systemLine("POST UNLOCKED", `**${thread.name}** is open again.`);
 }
 
 async function archivePost(thread, moderator, settings, reason) {
@@ -280,7 +370,7 @@ async function archivePost(thread, moderator, settings, reason) {
     action: "POST_ARCHIVE",
     reason: reason || "Post archived",
   });
-  return `Post **${thread.name}** archived.`;
+  return systemLine("POST ARCHIVED", `**${thread.name}** moved to the archive.`);
 }
 
 async function reopenPost(thread, moderator, settings, reason) {
@@ -295,7 +385,7 @@ async function reopenPost(thread, moderator, settings, reason) {
     action: "POST_REOPEN",
     reason: reason || "Post reopened",
   });
-  return `Post **${thread.name}** reopened.`;
+  return systemLine("POST REOPENED", `**${thread.name}** restored to active.`);
 }
 
 async function closePost(thread, moderator, settings, reason) {
@@ -310,7 +400,7 @@ async function closePost(thread, moderator, settings, reason) {
     action: "POST_CLOSE",
     reason: reason || "Post closed",
   });
-  return `Post **${thread.name}** closed.`;
+  return systemLine("POST CLOSED", `**${thread.name}** sealed and archived.`);
 }
 
 async function pinPost(thread, moderator, settings, pinned) {
@@ -324,7 +414,7 @@ async function pinPost(thread, moderator, settings, pinned) {
     action: pinned ? "POST_PIN" : "POST_UNPIN",
     reason: pinned ? "Post pinned" : "Post unpinned",
   });
-  return `Post **${thread.name}** ${pinned ? "pinned" : "unpinned"}.`;
+  return systemLine(pinned ? "POST PINNED" : "POST UNPINNED", `**${thread.name}** ${pinned ? "pinned" : "unpinned"}.`);
 }
 
 async function setPostSlowmode(thread, moderator, settings, seconds) {
@@ -338,14 +428,16 @@ async function setPostSlowmode(thread, moderator, settings, seconds) {
     action: "POST_SLOWMODE",
     reason: value > 0 ? `Slowmode set to ${value}s` : "Slowmode disabled",
   });
-  return value > 0 ? `Post slowmode set to **${value}s**.` : "Post slowmode disabled.";
+  return value > 0
+    ? systemLine("POST SLOWMODE", `rate limit set to **${value}s**.`)
+    : systemLine("POST SLOWMODE", "rate limit disabled.");
 }
 
 async function addPostTag(thread, moderator, settings, tagInput) {
   const parent = getForumParent(thread);
   const tag = resolveForumTag(parent, tagInput);
-  if (!tag) return `No forum tag found matching \`${tagInput}\`.`;
-  if ((thread.appliedTags || []).includes(tag.id)) return `Tag **${tag.name}** is already applied.`;
+  if (!tag) return systemLine("TAG ERROR", `no forum tag matching \`${tagInput}\`.`);
+  if ((thread.appliedTags || []).includes(tag.id)) return systemLine("POST TAGS", `**${tag.name}** is already applied.`);
   await updateThreadTags(thread, (tags) => [...tags, tag.id], "Post tag added");
   await logPostAction({
     guild: thread.guild,
@@ -356,14 +448,14 @@ async function addPostTag(thread, moderator, settings, tagInput) {
     reason: `Tag added: ${tag.name}`,
     extra: [{ name: "Tag", value: tag.name, inline: true }],
   });
-  return `Tag **${tag.name}** added to post.`;
+  return systemLine("POST TAGS", `**${tag.name}** applied.`);
 }
 
 async function removePostTag(thread, moderator, settings, tagInput) {
   const parent = getForumParent(thread);
   const tag = resolveForumTag(parent, tagInput);
-  if (!tag) return `No forum tag found matching \`${tagInput}\`.`;
-  if (!(thread.appliedTags || []).includes(tag.id)) return `Tag **${tag.name}** is not applied.`;
+  if (!tag) return systemLine("TAG ERROR", `no forum tag matching \`${tagInput}\`.`);
+  if (!(thread.appliedTags || []).includes(tag.id)) return systemLine("POST TAGS", `**${tag.name}** is not applied.`);
   await updateThreadTags(thread, (tags) => tags.filter((id) => id !== tag.id), "Post tag removed");
   await logPostAction({
     guild: thread.guild,
@@ -374,7 +466,7 @@ async function removePostTag(thread, moderator, settings, tagInput) {
     reason: `Tag removed: ${tag.name}`,
     extra: [{ name: "Tag", value: tag.name, inline: true }],
   });
-  return `Tag **${tag.name}** removed from post.`;
+  return systemLine("POST TAGS", `**${tag.name}** removed.`);
 }
 
 async function approvePost(thread, moderator, settings, reason) {
@@ -390,7 +482,7 @@ async function approvePost(thread, moderator, settings, reason) {
   await thread.setLocked(false, "Post approved").catch(() => {});
   await thread.setArchived(false, "Post approved").catch(() => {});
 
-  await sendThreadNotice(thread, `> Post approved by ${moderatorLabel(moderator)}.`);
+  await sendThreadNotice(thread, `\`SYSTEM 128 // POST APPROVED\` — authorized by ${moderatorLabel(moderator)}.`);
   await logPostAction({
     guild: thread.guild,
     settings,
@@ -399,8 +491,11 @@ async function approvePost(thread, moderator, settings, reason) {
     action: "POST_APPROVE",
     reason: reason || "Post approved",
   });
-  await notifyPostAuthor(thread, `Your post **${thread.name}** in **${thread.guild.name}** was approved.`);
-  return `Post **${thread.name}** approved.`;
+  await notifyPostAuthor(
+    thread,
+    `\`SYSTEM 128 // POST APPROVED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was approved.`
+  );
+  return systemLine("POST APPROVED", `**${thread.name}** authorized.`);
 }
 
 async function rejectPost(thread, moderator, settings, reason) {
@@ -415,7 +510,10 @@ async function rejectPost(thread, moderator, settings, reason) {
   if (rejectedTag && !tags.includes(rejectedTag.id)) tags.push(rejectedTag.id);
   await thread.setAppliedTags([...new Set(tags)], "Post rejected").catch(() => {});
 
-  await sendThreadNotice(thread, `> Post rejected by ${moderatorLabel(moderator)}: ${finalReason}`);
+  await sendThreadNotice(
+    thread,
+    `\`SYSTEM 128 // POST REJECTED\` — rejected by ${moderatorLabel(moderator)}: ${finalReason}`
+  );
   await thread.setLocked(true, finalReason).catch(() => {});
   await thread.setArchived(true, finalReason).catch(() => {});
 
@@ -429,9 +527,9 @@ async function rejectPost(thread, moderator, settings, reason) {
   });
   await notifyPostAuthor(
     thread,
-    `Your post **${thread.name}** in **${thread.guild.name}** was rejected.\nReason: ${finalReason}`
+    `\`SYSTEM 128 // POST REJECTED\`\n> Your post **${thread.name}** in **${thread.guild.name}** was rejected.\n> Reason: ${finalReason}`
   );
-  return `Post **${thread.name}** rejected.`;
+  return systemLine("POST REJECTED", `**${thread.name}** locked and archived.`);
 }
 
 async function deletePost(thread, moderator, settings, reason) {
@@ -439,7 +537,7 @@ async function deletePost(thread, moderator, settings, reason) {
   const name = thread.name;
   await notifyPostAuthor(
     thread,
-    `Your post **${name}** in **${thread.guild.name}** was deleted.\nReason: ${finalReason}`
+    `\`SYSTEM 128 // POST DELETED\`\n> Your post **${name}** in **${thread.guild.name}** was deleted.\n> Reason: ${finalReason}`
   );
   await logPostAction({
     guild: thread.guild,
@@ -450,20 +548,24 @@ async function deletePost(thread, moderator, settings, reason) {
     reason: finalReason,
   });
   await thread.delete(finalReason);
-  return `Post **${name}** deleted.`;
+  return systemLine("POST DELETED", `**${name}** removed.`);
 }
 
 async function solvePost(thread, moderator, settings) {
   const parent = getForumParent(thread);
   const config = getForumConfig(settings, thread.parentId);
-  if (!config?.solved_tag) return "No solved tag is configured for this forum. Use `postconfig tag` first.";
+  if (!config?.solved_tag)
+    return systemLine("FORUM CONFIG", "no solved tag is configured for this forum. Use `postconfig tag` first.");
   const solvedTag = resolveForumTag(parent, config.solved_tag);
-  if (!solvedTag) return "The configured solved tag no longer exists on this forum.";
+  if (!solvedTag) return systemLine("FORUM CONFIG", "the configured solved tag no longer exists on this forum.");
   const pendingTag = resolveForumTag(parent, config.pending_tag);
   const tags = [...(thread.appliedTags || [])].filter((id) => !pendingTag || id !== pendingTag.id);
   if (!tags.includes(solvedTag.id)) tags.push(solvedTag.id);
   await updateThreadTags(thread, () => tags, "Post marked solved");
-  await sendThreadNotice(thread, `> Post marked as solved by ${moderatorLabel(moderator)}.`);
+  await sendThreadNotice(
+    thread,
+    `\`SYSTEM 128 // POST SOLVED\` — closed by ${moderatorLabel(moderator)}.`
+  );
   await thread.setLocked(true, "Post solved").catch(() => {});
   await thread.setArchived(true, "Post solved").catch(() => {});
   await logPostAction({
@@ -475,14 +577,17 @@ async function solvePost(thread, moderator, settings) {
     reason: "Post marked solved",
     extra: [{ name: "Tag", value: solvedTag.name, inline: true }],
   });
-  return `Post **${thread.name}** marked as solved.`;
+  return systemLine("POST SOLVED", `**${thread.name}** marked as solved and archived.`);
 }
 
 function formatForumConfig(config, guild) {
   const channel = guild.channels.cache.get(config.channel_id);
   const parent = channel || { availableTags: [] };
   const label = channel ? channel.toString() : `Missing channel (${config.channel_id})`;
-  const title = config.title_min > 0 || config.title_max > 0 ? `${config.title_min}-${config.title_max || "∞"}` : "Off";
+  const title = config.title_min > 0 || config.title_max > 0 ? `${config.title_min}-${config.title_max || "∞"}` : "OFF";
+  const rules = { ...RULE_DEFAULTS, ...(config.rules || {}) };
+  const enabledRules = RULE_KEYS.filter((key) => rules[key]).join(", ") || "none";
+  const window = Number(config.duplicate_window_hours ?? 24);
   return [
     `**Channel:** ${label}${config.enabled === false ? " (disabled)" : ""}`,
     `Media only: ${config.media_only ? "ON" : "OFF"}`,
@@ -491,6 +596,8 @@ function formatForumConfig(config, guild) {
     `Title length: ${title}`,
     `Slowmode: ${config.slowmode > 0 ? `${config.slowmode}s` : "OFF"}`,
     `Auto-close: ${config.auto_archive_hours > 0 ? `${config.auto_archive_hours}h` : "OFF"}`,
+    `Duplicate posts: ${config.duplicate_posts ? `ON (window ${window > 0 ? `${window}h` : "all time"})` : "OFF"}`,
+    `Rules: ${enabledRules}`,
     `Tags: pending=${getTagName(parent, config.pending_tag)}, approved=${getTagName(parent, config.approved_tag)}, rejected=${getTagName(parent, config.rejected_tag)}, solved=${getTagName(parent, config.solved_tag)}`,
   ].join("\n");
 }
@@ -544,7 +651,10 @@ async function sweepInactiveForumPosts(client) {
 module.exports = {
   FORUM_TYPES,
   POST_TAG_FIELDS,
+  RULE_KEYS,
+  RULE_DEFAULTS,
   CONFIG_DEFAULTS,
+  systemLine,
   isForumChannel,
   isForumPost,
   isForumStarter,
@@ -552,6 +662,7 @@ module.exports = {
   getRawForumConfig,
   getForumConfig,
   hasPostMedia,
+  findDuplicateForumPost,
   resolveForumTag,
   getTagName,
   holdPostForReview,

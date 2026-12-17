@@ -239,7 +239,8 @@ module.exports = {
 };
 
 function validateContext(thread) {
-  if (!ForumPosts.isForumPost(thread)) return "This command can only be used inside a forum post.";
+  if (!ForumPosts.isForumPost(thread))
+    return ForumPosts.systemLine("FORUM POST", "this command only works inside a forum post.");
   return null;
 }
 
@@ -251,7 +252,10 @@ function buildDeleteConfirm(thread) {
       .setStyle(ButtonStyle.Danger)
   );
   return {
-    content: `Delete forum post **${thread.name}**? This cannot be undone.`,
+    content: ForumPosts.systemLine(
+      "POST DELETE",
+      `confirm deletion of **${thread.name}**? This cannot be undone.`
+    ),
     components: [row],
   };
 }
@@ -291,7 +295,7 @@ async function runAction({ sub, thread, member, settings, reason, tagInput, seco
     case "info":
       return buildPostInfo(thread, settings);
     default:
-      return "Unknown post subcommand. Use `post` with one of the listed subcommands.";
+      return ForumPosts.systemLine("FORUM POST", "unknown subcommand. Run `post` with one of the listed options.");
   }
 }
 
@@ -300,18 +304,20 @@ function buildTagList(thread) {
   const applied = (thread.appliedTags || [])
     .map((id) => (parent?.availableTags || []).find((tag) => tag.id === id)?.name || `Missing (${id})`)
     .filter(Boolean);
-  return applied.length ? `Applied tags: ${applied.map((name) => `\`${name}\``).join(", ")}` : "No tags are applied to this post.";
+  return applied.length
+    ? ForumPosts.systemLine("POST TAGS", applied.map((name) => `\`${name}\``).join(", "))
+    : ForumPosts.systemLine("POST TAGS", "no tags are applied.");
 }
 
 async function warnPostAuthor(thread, member, reason) {
-  if (!thread.ownerId) return "Could not determine the author of this post.";
+  if (!thread.ownerId) return ForumPosts.systemLine("WARN FAILED", "could not determine the author of this post.");
   const target = await thread.guild.members.fetch(thread.ownerId).catch(() => null);
-  if (!target) return "The author of this post is no longer in the server.";
+  if (!target) return ForumPosts.systemLine("WARN FAILED", "the author is no longer in this server.");
   const response = await warnTarget(member, target, reason || "Forum post warning");
-  if (response === true) return `Warned <@${target.id}>.`;
-  if (response === "MEMBER_PERM") return `You cannot warn ${target.user.username}.`;
-  if (response === "BOT_PERM") return `I cannot warn ${target.user.username}.`;
-  return `Failed to warn ${target.user.username}.`;
+  if (response === true) return ForumPosts.systemLine("WARNING LOGGED", `warned <@${target.id}>.`);
+  if (response === "MEMBER_PERM") return ForumPosts.systemLine("WARN FAILED", `you cannot warn ${target.user.username}.`);
+  if (response === "BOT_PERM") return ForumPosts.systemLine("WARN FAILED", `I cannot warn ${target.user.username}.`);
+  return ForumPosts.systemLine("WARN FAILED", `could not warn ${target.user.username}.`);
 }
 
 async function buildPostInfo(thread, settings) {
@@ -323,10 +329,11 @@ async function buildPostInfo(thread, settings) {
   const starter = await thread.fetchStarterMessage().catch(() => null);
 
   const embed = new EmbedBuilder()
-    .setAuthor({ name: "Forum Post Info" })
+    .setAuthor({ name: "SYSTEM 128 // FORUM POST" })
     .setColor(EMBED_COLORS.BOT_EMBED)
     .setDescription(
-      `**Post:** ${thread.toString()} — ${thread.name}\n` +
+      `\`SYSTEM 128 // POST RECORD\`\n\n` +
+        `**Post:** ${thread.toString()} — ${thread.name}\n` +
         `**Author:** <@${thread.ownerId || "0"}>\n` +
         `**Forum:** ${parent ? parent.toString() : "Unknown"}\n` +
         `**Created:** <t:${Math.floor((thread.createdTimestamp || 0) / 1000)}:R>\n\n` +
@@ -344,6 +351,7 @@ async function buildPostInfo(thread, settings) {
         inline: true,
       }
     )
+    .setFooter({ text: "SYSTEM 128 // MODERATION" })
     .setTimestamp();
 
   return { embeds: [embed] };

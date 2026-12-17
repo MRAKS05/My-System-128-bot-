@@ -8,7 +8,12 @@ const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
 const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
-const { getForumConfig, isForumStarter, hasPostMedia } = require("@helpers/ForumPosts");
+const {
+  getForumConfig,
+  isForumStarter,
+  hasPostMedia,
+  findDuplicateForumPost,
+} = require("@helpers/ForumPosts");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
@@ -108,16 +113,24 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   const fields = [];
   const forumThread = isForumStarter(message) ? message.channel : null;
   const forumConfig = forumThread ? getForumConfig(settings, forumThread.parentId) : null;
+  const ruleOn = (key, fallbackEnabled) => {
+    if (forumConfig?.rules) return Boolean(forumConfig.rules[key]);
+    return Boolean(fallbackEnabled);
+  };
 
   // Max mentions
-  if (automod.max_mentions > 0 && mentions.users.size > automod.max_mentions) {
+  if (ruleOn("mentions", automod.max_mentions > 0) && automod.max_mentions > 0 && mentions.users.size > automod.max_mentions) {
     fields.push({ name: "Mentions", value: `${mentions.users.size}/${automod.max_mentions}`, inline: true });
     shouldDelete = true;
     strikesTotal += 1;
   }
 
   // Maxrole mentions
-  if (automod.max_role_mentions > 0 && mentions.roles.size > automod.max_role_mentions) {
+  if (
+    ruleOn("mentions", automod.max_role_mentions > 0) &&
+    automod.max_role_mentions > 0 &&
+    mentions.roles.size > automod.max_role_mentions
+  ) {
     fields.push({ name: "RoleMentions", value: `${mentions.roles.size}/${automod.max_role_mentions}`, inline: true });
     shouldDelete = true;
     strikesTotal += 1;
@@ -125,7 +138,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
 
   // Protected roles that must not be mentioned
   const protectedRoles = automod.protected_roles || [];
-  if (protectedRoles.length && mentions.roles?.size) {
+  if (ruleOn("mentions", protectedRoles.length > 0) && protectedRoles.length && mentions.roles?.size) {
     const hitRoles = protectedRoles.filter((roleId) => mentions.roles.has(roleId));
     if (hitRoles.length) {
       fields.push({
@@ -138,7 +151,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
   }
 
-  if (automod.anti_massmention > 0) {
+  if (ruleOn("mentions", automod.anti_massmention > 0)) {
     // check everyone mention
     if (mentions.everyone) {
       fields.push({ name: "Everyone Mention", value: "✓", inline: true });
@@ -147,7 +160,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
 
     // check user/role mentions
-    if (mentions.users.size + mentions.roles.size > automod.anti_massmention) {
+    if (automod.anti_massmention > 0 && mentions.users.size + mentions.roles.size > automod.anti_massmention) {
       fields.push({
         name: "User/Role Mentions",
         value: `${mentions.users.size + mentions.roles.size}/${automod.anti_massmention}`,
@@ -159,7 +172,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Max Lines
-  if (automod.max_lines > 0) {
+  if (ruleOn("lines", automod.max_lines > 0) && automod.max_lines > 0) {
     const count = content.split("\n").length;
     if (count > automod.max_lines) {
       fields.push({ name: "New Lines", value: `${count}/${automod.max_lines}`, inline: true });
@@ -170,7 +183,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Bad words
-  if (automod.badwords?.length && content) {
+  if (ruleOn("badwords", automod.badwords?.length) && automod.badwords?.length && content) {
     const text = content.toLowerCase();
     const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
     const hit = words
@@ -185,7 +198,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Excessive caps
-  if (automod.caps && content.length >= 20) {
+  if (ruleOn("caps", automod.caps) && content.length >= 20) {
     const letters = content.match(/[A-Za-z]/g) || [];
     const uppercase = content.match(/[A-Z]/g) || [];
     if (letters.length && uppercase.length / letters.length >= 0.7) {
@@ -196,7 +209,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Zalgo text
-  if (automod.zalgo && content.length > 10) {
+  if (ruleOn("zalgo", automod.zalgo) && content.length > 10) {
     const marks = (content.match(/\p{M}/gu) || []).length;
     if (marks / content.length > 0.3) {
       fields.push({ name: "Zalgo Text", value: "✓", inline: true });
@@ -206,7 +219,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Duplicate messages
-  if (automod.duplicates && content && !isEdit) {
+  if (ruleOn("duplicates", automod.duplicates) && content && !isEdit) {
     const key = author.id + "|" + guild.id;
     const normalized = content.toLowerCase().trim();
     const previous = duplicateCache.get(key);
@@ -219,7 +232,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Anti Attachments
-  if (automod.anti_attachments) {
+  if (ruleOn("attachments", automod.anti_attachments)) {
     if (message.attachments.size > 0) {
       fields.push({ name: "Attachments Found", value: "✓", inline: true });
       shouldDelete = true;
@@ -228,7 +241,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Anti links (online threat lists + adult filter, sensitivity controls sources/heuristics)
-  if (automod.anti_links && content) {
+  if (ruleOn("links", automod.anti_links) && content) {
     const allowedLinks = splitCommaList(automod.allowed_links)
       .map((entry) => normalizeDomain(entry))
       .filter(Boolean);
@@ -253,7 +266,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Anti Spam
-  if (automod.anti_spam) {
+  if (ruleOn("spam", automod.anti_spam)) {
     let spamDetected = false;
 
     // Flood detection: too many messages in a short window
@@ -296,7 +309,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   }
 
   // Anti Invites
-  if (automod.anti_invites) {
+  if (ruleOn("invites", automod.anti_invites)) {
     if (containsDiscordInvite(content)) {
       fields.push({ name: "Discord Invites", value: "✓", inline: true });
       shouldDelete = true;
@@ -328,7 +341,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       strikesTotal += 1;
     }
 
-    if (automod.badwords?.length && title) {
+    if (ruleOn("badwords", automod.badwords?.length) && automod.badwords?.length && title) {
       const text = title.toLowerCase();
       const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
       const hit = words
@@ -359,6 +372,19 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       shouldDelete = true;
       strikesTotal += 1;
     }
+
+    if (forumConfig.duplicate_posts) {
+      const duplicate = await findDuplicateForumPost(forumThread, forumConfig).catch(() => null);
+      if (duplicate) {
+        fields.push({
+          name: "Duplicate Post",
+          value: `${duplicate.toString()} (${(duplicate.name || "Untitled").slice(0, 80)})`,
+          inline: true,
+        });
+        shouldDelete = true;
+        strikesTotal += 1;
+      }
+    }
   }
 
   // delete message (or forum post) if needed
@@ -368,19 +394,25 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       const canDeleteThread = forumThread.permissionsFor(guild.members.me)?.has("ManageThreads");
       if (canDeleteThread) {
         forumThread
-          .delete("Auto-Moderation")
+          .delete("SYSTEM 128 // AUTOMOD")
           .catch(() => message.delete().catch(() => {}));
       } else if (message.deletable) {
         message
           .delete()
-          .then(() => forumThread.setLocked(true, "Auto-Moderation").catch(() => {}))
+          .then(() => forumThread.setLocked(true, "SYSTEM 128 // AUTOMOD").catch(() => {}))
           .catch(() => {});
       }
     } else if (message.deletable) {
       markAutomodDeleted(message.id);
+      const triggers = fields.map((field) => field.name).join(", ");
       message
         .delete()
-        .then(() => channel.safeSend("> Auto-Moderation! Message deleted", 5))
+        .then(() =>
+          channel.safeSend(
+            `\`SYSTEM 128 // AUTOMOD\` — transmission purged.${triggers ? ` Trigger: ${triggers}` : ""}`.slice(0, 1500),
+            5
+          )
+        )
         .catch(() => {});
     }
   }
@@ -400,15 +432,20 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     // send automod log
     if (settings.modlog_channel) {
       const logEmbed = new EmbedBuilder()
-        .setAuthor({ name: "Auto Moderation" })
+        .setAuthor({ name: "SYSTEM 128 // AUTOMOD" })
         .setThumbnail(author.displayAvatarURL())
         .setColor(AUTOMOD.LOG_EMBED)
         .addFields(fields)
-        .setDescription(`**Channel:** ${channel.toString()}\n**Content:**\n${content}`)
+        .setDescription(
+          `\`SYSTEM 128 // AUTOMOD LOG\` — signal intercepted and filtered.\n\n` +
+            `**Channel:** ${channel.toString()}\n` +
+            `**Content:**\n${content}`
+        )
         .setFooter({
-          text: `By ${author.username} | ${author.id}`,
+          text: `SYSTEM 128 // AUTOMOD • ${author.username} | ${author.id}`,
           iconURL: author.avatarURL(),
-        });
+        })
+        .setTimestamp();
 
       await sendLog(guild, settings.modlog_channel, { embeds: [logEmbed] });
     }
@@ -417,13 +454,16 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     const strikeEmbed = new EmbedBuilder()
       .setColor(AUTOMOD.DM_EMBED)
       .setThumbnail(guild.iconURL())
-      .setAuthor({ name: "Auto Moderation" })
+      .setAuthor({ name: "SYSTEM 128 // AUTOMOD INFRACTION" })
       .addFields(fields)
       .setDescription(
-        `You have received ${strikesTotal} warning${strikesTotal === 1 ? "" : "s"}!\n\n` +
+        `\`SYSTEM 128 // INFRACTION LOGGED\` — your transmission was flagged.\n\n` +
+          `> ${strikesTotal} warning${strikesTotal === 1 ? "" : "s"} added to your record.\n\n` +
           `**Guild:** ${guild.name}\n` +
           `**Total Warnings:** ${totalWarnings} out of ${maxWarnings}`
-      );
+      )
+      .setFooter({ text: "SYSTEM 128 // AUTOMOD" })
+      .setTimestamp();
 
     author.send({ embeds: [strikeEmbed] }).catch((ex) => {});
 
@@ -433,7 +473,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
       targetMember || author,
       memberDb,
       settings,
-      "Automod: Max warnings reached"
+      "SYSTEM 128 // AUTOMOD — max warnings reached"
     ).catch(() => {});
 
     await memberDb.save();

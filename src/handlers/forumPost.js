@@ -18,16 +18,24 @@ async function handleButton(interaction) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
 
   const settings = await getSettings(interaction.guild).catch(() => null);
-  if (!settings) return interaction.followUp("Failed to load server settings.").catch(() => {});
+  if (!settings)
+    return interaction.followUp(ForumPosts.systemLine("FORUM REVIEW", "failed to load server settings.")).catch(() => {});
   if (!canModeratePosts(interaction.member, settings)) {
     return interaction
-      .followUp("You need `Manage Threads` or a configured moderator role to moderate forum posts.")
+      .followUp(
+        ForumPosts.systemLine(
+          "ACCESS DENIED",
+          "you need `Manage Threads` or a configured moderator role to moderate forum posts."
+        )
+      )
       .catch(() => {});
   }
 
   const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
   if (!thread?.isThread?.()) {
-    return interaction.followUp("That forum post no longer exists.").catch(() => {});
+    return interaction
+      .followUp(ForumPosts.systemLine("FORUM REVIEW", "that forum post no longer exists."))
+      .catch(() => {});
   }
 
   let response;
@@ -39,11 +47,11 @@ async function handleButton(interaction) {
     } else if (action === "delete") {
       response = await ForumPosts.deletePost(thread, interaction.member, settings, "Confirmed via button");
     } else {
-      response = "Unknown post action.";
+      response = ForumPosts.systemLine("FORUM REVIEW", "unknown post action.");
     }
   } catch (ex) {
     interaction.client.logger.error("forumPost.handleButton", ex);
-    response = "Failed to moderate that post. Check my permissions and try again.";
+    response = ForumPosts.systemLine("FORUM REVIEW", "failed to moderate that post. Check my permissions.");
   }
 
   if (interaction.message && (action === "approve" || action === "reject" || action === "delete")) {

@@ -14,7 +14,7 @@ const PRESET_MAP = {
   SLURS: AutoModerationRuleKeywordPresetType.Slurs,
 };
 
-const BLOCK_MESSAGE = "This message was blocked by System 128 AutoMod.";
+const BLOCK_MESSAGE = "`SYSTEM 128 // AUTOMOD` — transmission blocked by filter.";
 
 const buildRule = (name, triggerType, triggerMetadata, actions, exemptRoles, exemptChannels, eventType) => ({
   name: RULE_PREFIX + name,
