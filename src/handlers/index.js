@@ -4,6 +4,7 @@ module.exports = {
   commandHandler: require("./command"),
   contextHandler: require("./context"),
   counterHandler: require("./counter"),
+  forumPostHandler: require("./forumPost"),
   inviteHandler: require("./invite"),
   presenceHandler: require("./presence"),
   quoteHandler: require("./quote"),

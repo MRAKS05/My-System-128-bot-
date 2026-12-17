@@ -44,7 +44,8 @@ module.exports = {
     data.prefix = prefix;
     data.invoke = invoke;
 
-    if (!message.channel.permissionsFor(message.guild.members.me).has("SendMessages")) return;
+    const sendPerm = message.channel.isThread?.() ? "SendMessagesInThreads" : "SendMessages";
+    if (!message.channel.permissionsFor(message.guild.members.me).has(sendPerm)) return;
 
     // callback validations
     if (cmd.validations) {

@@ -2,6 +2,7 @@ const { getSettings } = require("@schemas/Guild");
 const {
   commandHandler,
   contextHandler,
+  forumPostHandler,
   quoteHandler,
   reactionRoleHandler,
   statsHandler,
@@ -51,6 +52,15 @@ module.exports = async (client, interaction) => {
       interaction.isModalSubmit())
   ) {
     return handleAutomodInteraction(interaction);
+  }
+
+  // Forum post review / delete confirmation buttons
+  if (
+    typeof interaction.customId === "string" &&
+    interaction.customId.startsWith("post:") &&
+    interaction.isButton()
+  ) {
+    return forumPostHandler.handleButton(interaction);
   }
 
   // Reaction role panels (buttons / select menus)

@@ -8,6 +8,7 @@ const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
 const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
+const { getForumConfig, isForumStarter, hasPostMedia } = require("@helpers/ForumPosts");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
@@ -50,8 +51,11 @@ const shouldModerate = (message, settings) => {
   const { member, guild, channel } = message;
   if (!member) return false;
 
-  // Ignore if bot cannot delete channel messages
-  if (!channel.permissionsFor(guild.members.me)?.has("ManageMessages")) return false;
+  const isThread = Boolean(channel.isThread?.());
+  const botPerms = channel.permissionsFor(guild.members.me);
+
+  // Ignore if bot cannot delete channel messages / moderate forum posts
+  if (!botPerms?.has("ManageMessages") && !(isThread && botPerms?.has("ManageThreads"))) return false;
 
   // Ignore configured moderator roles
   if (hasModRole(member, settings)) return false;
@@ -60,7 +64,8 @@ const shouldModerate = (message, settings) => {
   if (member.permissions?.has(["KickMembers", "BanMembers", "ManageGuild"])) return false;
 
   // Ignore Possible Channel Moderators
-  if (channel.permissionsFor(member)?.has("ManageMessages")) return false;
+  const memberPerms = channel.permissionsFor(member);
+  if (memberPerms?.has("ManageMessages") || (isThread && memberPerms?.has("ManageThreads"))) return false;
   return true;
 };
 
@@ -83,15 +88,17 @@ const consumeAutomodDeleted = (messageId) => {
 async function performAutomod(message, settings, { isEdit = false } = {}) {
   const { automod } = settings;
 
-  if ((automod.wh_channels || []).includes(message.channelId)) return;
-  if ((automod.ignored_channels || []).includes(message.channelId)) return;
-  if (message.channel.parentId && (automod.ignored_channels || []).includes(message.channel.parentId)) return;
+  const skipped = { violated: false, skipped: true, strikesTotal: 0, shouldDelete: false };
+  if ((automod.wh_channels || []).includes(message.channelId)) return skipped;
+  if ((automod.ignored_channels || []).includes(message.channelId)) return skipped;
+  if (message.channel.parentId && (automod.wh_channels || []).includes(message.channel.parentId)) return skipped;
+  if (message.channel.parentId && (automod.ignored_channels || []).includes(message.channel.parentId)) return skipped;
   if (
     (automod.ignored_roles || []).some((roleId) => message.member?.roles?.cache?.has(roleId))
   ) {
-    return;
+    return skipped;
   }
-  if (!automod.debug && !shouldModerate(message, settings)) return;
+  if (!automod.debug && !shouldModerate(message, settings)) return skipped;
 
   const { channel, member, guild, content, author, mentions } = message;
 
@@ -99,6 +106,8 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
   let strikesTotal = 0;
 
   const fields = [];
+  const forumThread = isForumStarter(message) ? message.channel : null;
+  const forumConfig = forumThread ? getForumConfig(settings, forumThread.parentId) : null;
 
   // Max mentions
   if (automod.max_mentions > 0 && mentions.users.size > automod.max_mentions) {
@@ -295,13 +304,85 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
   }
 
-  // delete message if deletable
-  if (shouldDelete && message.deletable) {
-    markAutomodDeleted(message.id);
-    message
-      .delete()
-      .then(() => channel.safeSend("> Auto-Moderation! Message deleted", 5))
-      .catch(() => {});
+  // Forum post specific checks (only for configured forum channels)
+  if (forumThread && forumConfig) {
+    const title = forumThread.name || "";
+
+    if (forumConfig.title_min > 0 && title.length < forumConfig.title_min) {
+      fields.push({
+        name: "Title Too Short",
+        value: `${title.length}/${forumConfig.title_min}`,
+        inline: true,
+      });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+
+    if (forumConfig.title_max > 0 && title.length > forumConfig.title_max) {
+      fields.push({
+        name: "Title Too Long",
+        value: `${title.length}/${forumConfig.title_max}`,
+        inline: true,
+      });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+
+    if (automod.badwords?.length && title) {
+      const text = title.toLowerCase();
+      const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
+      const hit = words
+        .filter(Boolean)
+        .find((word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}([^\\p{L}\\p{N}]|$)`, "iu").test(text));
+      if (hit) {
+        fields.push({ name: "Bad Word (Title)", value: `\`${hit}\``, inline: true });
+        shouldDelete = true;
+        strikesTotal += 1;
+      }
+    }
+
+    if (forumConfig.min_tags > 0) {
+      const tagCount = (forumThread.appliedTags || []).length;
+      if (tagCount < forumConfig.min_tags) {
+        fields.push({
+          name: "Missing Tags",
+          value: `${tagCount}/${forumConfig.min_tags}`,
+          inline: true,
+        });
+        shouldDelete = true;
+        strikesTotal += 1;
+      }
+    }
+
+    if (forumConfig.media_only && !hasPostMedia(message)) {
+      fields.push({ name: "Media Required", value: "✓", inline: true });
+      shouldDelete = true;
+      strikesTotal += 1;
+    }
+  }
+
+  // delete message (or forum post) if needed
+  if (shouldDelete) {
+    if (forumThread) {
+      markAutomodDeleted(message.id);
+      const canDeleteThread = forumThread.permissionsFor(guild.members.me)?.has("ManageThreads");
+      if (canDeleteThread) {
+        forumThread
+          .delete("Auto-Moderation")
+          .catch(() => message.delete().catch(() => {}));
+      } else if (message.deletable) {
+        message
+          .delete()
+          .then(() => forumThread.setLocked(true, "Auto-Moderation").catch(() => {}))
+          .catch(() => {});
+      }
+    } else if (message.deletable) {
+      markAutomodDeleted(message.id);
+      message
+        .delete()
+        .then(() => channel.safeSend("> Auto-Moderation! Message deleted", 5))
+        .catch(() => {});
+    }
   }
 
   if (strikesTotal > 0) {
@@ -357,6 +438,8 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
 
     await memberDb.save();
   }
+
+  return { violated: strikesTotal > 0, skipped: false, strikesTotal, shouldDelete };
 }
 
 module.exports = {

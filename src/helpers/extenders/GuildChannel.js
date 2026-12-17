@@ -4,7 +4,8 @@ const { GuildChannel, ChannelType } = require("discord.js");
  * Check if bot has permission to send embeds
  */
 GuildChannel.prototype.canSendEmbeds = function () {
-  return this.permissionsFor(this.guild.members.me).has(["ViewChannel", "SendMessages", "EmbedLinks"]);
+  const sendPerm = this.isThread?.() ? "SendMessagesInThreads" : "SendMessages";
+  return this.permissionsFor(this.guild.members.me).has(["ViewChannel", sendPerm, "EmbedLinks"]);
 };
 
 /**
@@ -14,9 +15,16 @@ GuildChannel.prototype.canSendEmbeds = function () {
  */
 GuildChannel.prototype.safeSend = async function (content, seconds) {
   if (!content) return;
-  if (this.type !== ChannelType.GuildText && this.type !== ChannelType.DM && this.type !== ChannelType.GuildVoice) return;
+  const isThread = Boolean(this.isThread?.());
+  if (
+    !isThread &&
+    this.type !== ChannelType.GuildText &&
+    this.type !== ChannelType.DM &&
+    this.type !== ChannelType.GuildVoice
+  )
+    return;
 
-  const perms = ["ViewChannel", "SendMessages"];
+  const perms = ["ViewChannel", isThread ? "SendMessagesInThreads" : "SendMessages"];
   if (this.type === ChannelType.GuildVoice) perms.push("Connect");
 
   if (content.embeds && content.embeds.length > 0) perms.push("EmbedLinks");

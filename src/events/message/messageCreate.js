@@ -6,6 +6,7 @@ const { getAfk, clearAfk, afkTimestamp, relativeTimestamp, addPing, drainPings }
 const { parseCommand, isEmptyInvocation } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
 const { scheduleChannelAutoDelete } = require("@helpers/ChannelAutoDelete");
+const { getForumConfig, isForumStarter } = require("@helpers/ForumPosts");
 
 const afkNoticeCooldown = new Map();
 const AFK_NOTICE_MS = 60 * 1000;
@@ -49,7 +50,12 @@ module.exports = async (client, message) => {
   if (!isCommand) await handleAfk(message);
 
   // if not a command
-  if (!isCommand) await automodHandler.performAutomod(message, settings);
+  if (!isCommand) {
+    // managed forum starters are handled by the threadCreate listener
+    const managedForumStarter =
+      isForumStarter(message) && Boolean(getForumConfig(settings, message.channel.parentId));
+    if (!managedForumStarter) await automodHandler.performAutomod(message, settings);
+  }
 };
 
 /**

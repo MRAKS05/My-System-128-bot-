@@ -76,6 +76,15 @@ module.exports = class BotClient extends Client {
 
     // Discord Together
     this.discordTogether = new DiscordTogether(this);
+
+    // Forum post auto-close sweep
+    if (this.config.AUTOMOD.ENABLED) {
+      const { sweepInactiveForumPosts } = require("@helpers/ForumPosts");
+      const timer = setInterval(() => {
+        sweepInactiveForumPosts(this).catch(() => {});
+      }, 5 * 60 * 1000);
+      timer.unref?.();
+    }
   }
 
   /**

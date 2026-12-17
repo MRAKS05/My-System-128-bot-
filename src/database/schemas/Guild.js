@@ -65,6 +65,24 @@ const Schema = new mongoose.Schema({
       window: { type: Number, default: 60 },
       joins: { type: Number, default: 10 },
     },
+    forum_posts: [
+      {
+        _id: false,
+        channel_id: { type: String, required: true },
+        enabled: { type: Boolean, default: true },
+        media_only: { type: Boolean, default: false },
+        min_tags: { type: Number, default: 0 },
+        require_approval: { type: Boolean, default: false },
+        title_min: { type: Number, default: 0 },
+        title_max: { type: Number, default: 0 },
+        pending_tag: { type: String, default: "" },
+        approved_tag: { type: String, default: "" },
+        rejected_tag: { type: String, default: "" },
+        solved_tag: { type: String, default: "" },
+        slowmode: { type: Number, default: 0 },
+        auto_archive_hours: { type: Number, default: 0 },
+      },
+    ],
   },
   warn_escalation: [
     {

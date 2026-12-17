@@ -6,13 +6,16 @@ const { Message } = require("discord.js");
  */
 Message.prototype.safeReply = async function (content, seconds) {
   if (!content) return;
-  const perms = ["ViewChannel", "SendMessages"];
+  const isThread = Boolean(this.channel.isThread?.());
+  const perms = ["ViewChannel", isThread ? "SendMessagesInThreads" : "SendMessages"];
   if (content.embeds && content.embeds.length > 0) perms.push("EmbedLinks");
-  if (this.channel.type !== "DM" && !this.channel.permissionsFor(this.guild.members.me).has(perms)) return;
+  if (this.channel.type !== "DM" && !this.channel.permissionsFor(this.guild.members.me)?.has(perms)) return;
 
-  perms.push("ReadMessageHistory");
-  if (this.channel.type !== "DM" && !this.channel.permissionsFor(this.guild.members.me).has(perms)) {
-    return this.channel.safeSend(content, seconds);
+  if (!isThread) {
+    perms.push("ReadMessageHistory");
+    if (this.channel.type !== "DM" && !this.channel.permissionsFor(this.guild.members.me)?.has(perms)) {
+      return this.channel.safeSend(content, seconds);
+    }
   }
 
   try {
