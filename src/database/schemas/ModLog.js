@@ -26,6 +26,8 @@ const Schema = new mongoose.Schema(
         "SOFTBAN",
         "TEMPBAN",
         "BAN",
+        "BANISH",
+        "UNBANISH",
         "UNBAN",
         "VMUTE",
         "VUNMUTE",

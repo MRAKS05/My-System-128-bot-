@@ -16,7 +16,7 @@ module.exports = {
   category: "UTILITY",
   validations: [
     {
-      callback: (ctx) => (ctx.client?.config?.OWNER_IDS || []).includes(ctx.user.id),
+      callback: (ctx) => (ctx.client?.config?.OWNER_IDS || []).includes(ctx.user?.id || ctx.author?.id),
       message: "`SYSTEM 128 // ACCESS DENIED` — only the bot owner can change the bot's profile note.",
     },
   ],
