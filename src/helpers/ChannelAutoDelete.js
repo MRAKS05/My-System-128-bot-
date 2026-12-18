@@ -1,3 +1,5 @@
+const { markBotDeleted } = require("@helpers/BotDeleted");
+
 const MIN_INTERVAL_SECONDS = 1;
 const MAX_INTERVAL_SECONDS = 86400;
 
@@ -12,14 +14,28 @@ function getAutoDeleteRule(settings, channelId) {
 }
 
 /**
+ * Normalize a stored or user-provided rule target
+ * @param {string} target
+ * @returns {"HUMANS"|"BOTS"|"BOTH"}
+ */
+function normalizeTarget(target) {
+  const value = String(target || "BOTH").trim().toUpperCase();
+  if (value === "HUMAN" || value === "USER" || value === "USERS") return "HUMANS";
+  if (value === "BOT") return "BOTS";
+  if (value === "HUMANS" || value === "BOTS" || value === "BOTH") return value;
+  return "BOTH";
+}
+
+/**
  * Check whether a message author matches the rule target
  * @param {import("discord.js").Message} message
  * @param {"HUMANS"|"BOTS"|"BOTH"} target
  */
 function matchesTarget(message, target) {
   const isBot = Boolean(message.author?.bot);
-  if (target === "HUMANS") return !isBot;
-  if (target === "BOTS") return isBot;
+  const normalized = normalizeTarget(target);
+  if (normalized === "HUMANS") return !isBot;
+  if (normalized === "BOTS") return isBot;
   return true;
 }
 
@@ -41,6 +57,7 @@ function scheduleChannelAutoDelete(message, settings) {
   );
 
   const timer = setTimeout(() => {
+    markBotDeleted(message.id);
     message.delete().catch(() => {});
   }, seconds * 1000);
   if (typeof timer.unref === "function") timer.unref();
@@ -51,6 +68,7 @@ module.exports = {
   MIN_INTERVAL_SECONDS,
   MAX_INTERVAL_SECONDS,
   getAutoDeleteRule,
+  normalizeTarget,
   matchesTarget,
   scheduleChannelAutoDelete,
 };

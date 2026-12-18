@@ -9,11 +9,11 @@ const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
 const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
 const { getForumConfig, isForumStarter, hasPostMedia } = require("@helpers/ForumPosts");
+const { markBotDeleted, consumeBotDeleted } = require("@helpers/BotDeleted");
 
 const antispamCache = new Map();
 const duplicateCache = new Map();
 const floodCache = new Map();
-const automodDeletedMessages = new Set();
 const MESSAGE_SPAM_THRESHOLD = 3000;
 const DUPLICATE_WINDOW = 60 * 1000;
 const FLOOD_MESSAGE_LIMIT = 5;
@@ -69,16 +69,8 @@ const shouldModerate = (message, settings) => {
   return true;
 };
 
-const markAutomodDeleted = (messageId) => {
-  automodDeletedMessages.add(messageId);
-  setTimeout(() => automodDeletedMessages.delete(messageId), 15 * 1000).unref?.();
-};
-
-const consumeAutomodDeleted = (messageId) => {
-  if (!automodDeletedMessages.has(messageId)) return false;
-  automodDeletedMessages.delete(messageId);
-  return true;
-};
+const markAutomodDeleted = markBotDeleted;
+const consumeAutomodDeleted = consumeBotDeleted;
 
 /**
  * Perform moderation on the message

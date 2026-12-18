@@ -14,6 +14,7 @@ const { addModLogToDb } = require("@schemas/ModLog");
 const { addTempBan, removeTempBan } = require("@schemas/TempBan");
 const { parseDuration, formatDuration } = require("@helpers/duration");
 const { hasModRole } = require("@helpers/ModRoles");
+const { markBotDeleted } = require("@helpers/BotDeleted");
 
 const DEFAULT_TIMEOUT_HOURS = 24; //hours
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
@@ -290,10 +291,12 @@ module.exports = class ModUtils {
 
       if (toDelete.size === 0) return "NO_MESSAGES";
       if (toDelete.size === 1 && toDelete.first().author.id === issuer.id) {
+        markBotDeleted(toDelete.first().id);
         await toDelete.first().delete();
         return "NO_MESSAGES";
       }
 
+      for (const message of toDelete.values()) markBotDeleted(message.id);
       const deletedMessages = await channel.bulkDelete(toDelete, true);
       await logModeration(issuer, null, "", "Purge", {
         purgeType: type,

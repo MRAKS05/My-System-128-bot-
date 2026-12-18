@@ -2,6 +2,7 @@ const { EmbedBuilder } = require("discord.js");
 const { getSettings } = require("@schemas/Guild");
 const { logMessageDelete, sendLog } = require("@helpers/LogUtils");
 const { automodHandler } = require("@src/handlers");
+const { consumeBotDeleted } = require("@helpers/BotDeleted");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -14,8 +15,9 @@ module.exports = async (client, message) => {
   logMessageDelete(message).catch(() => {});
   if (message.author?.bot) return;
 
-  // ignore messages deleted by automod itself
+  // ignore messages deleted by automod, purge, channel auto-delete, etc.
   if (automodHandler.consumeAutomodDeleted(message.id)) return;
+  if (consumeBotDeleted(message.id)) return;
 
   const settings = await getSettings(message.guild);
   if (!settings.automod.anti_ghostping) return;
@@ -56,7 +58,7 @@ module.exports = async (client, message) => {
       .addFields(
         {
           name: "Members",
-          value: members.size.toString(),
+          value: users.size.toString(),
           inline: true,
         },
         {

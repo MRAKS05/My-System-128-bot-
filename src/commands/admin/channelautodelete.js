@@ -1,5 +1,9 @@
 const { ApplicationCommandOptionType, ChannelType } = require("discord.js");
-const { MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS } = require("@helpers/ChannelAutoDelete");
+const {
+  MIN_INTERVAL_SECONDS,
+  MAX_INTERVAL_SECONDS,
+  normalizeTarget: normalizeStoredTarget,
+} = require("@helpers/ChannelAutoDelete");
 
 const TARGETS = ["HUMANS", "BOTS", "BOTH"];
 
@@ -182,8 +186,9 @@ function normalizeTarget(input) {
 }
 
 function describeTarget(target) {
-  if (target === "HUMANS") return "human";
-  if (target === "BOTS") return "bot";
+  const normalized = normalizeStoredTarget(target);
+  if (normalized === "HUMANS") return "human";
+  if (normalized === "BOTS") return "bot";
   return "all";
 }
 
