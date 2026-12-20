@@ -1,5 +1,6 @@
 const { getPanelByMessage, getPanel } = require("@schemas/ReactionRoles");
 const { getSettings } = require("@schemas/Guild");
+const { getSetup } = require("@schemas/ColorRoleSetup");
 const { MessageFlags } = require("discord.js");
 const { resolveRoleForPanel } = require("@helpers/RolePanelRules");
 const { reactionMatchesEntry } = require("@helpers/RolePanels");
@@ -7,13 +8,17 @@ const { reactionMatchesEntry } = require("@helpers/RolePanels");
 const EPHEMERAL = MessageFlags.Ephemeral;
 
 /**
- * Check the per-guild feature toggle
+ * Check the per-guild feature toggle (colour-role panels are always allowed)
  * @param {import("discord.js").Guild} guild
+ * @param {object|null} [panel]
  */
-async function isFeatureEnabled(guild) {
+async function isFeatureEnabled(guild, panel = null) {
   if (!guild) return false;
   const settings = await getSettings(guild);
-  return Boolean(settings.reaction_roles?.enabled);
+  if (settings.reaction_roles?.enabled) return true;
+  if (!panel?.message_id) return false;
+  const setup = await getSetup(guild.id);
+  return Boolean(setup?.panel_message_id && setup.panel_message_id === panel.message_id);
 }
 
 /**
@@ -103,10 +108,10 @@ module.exports = {
     if (!user || user.bot) return;
     const message = await ensureReadyReaction(reaction, user);
     if (!message?.guild) return;
-    if (!(await isFeatureEnabled(message.guild))) return;
 
     const panel = await getPanelForMessage(message);
     if (!panel) return;
+    if (!(await isFeatureEnabled(message.guild, panel))) return;
     const entry = findEntryForReaction(panel, reaction);
     if (!entry) return;
 
@@ -136,10 +141,10 @@ module.exports = {
     if (!user || user.bot) return;
     const message = await ensureReadyReaction(reaction, user);
     if (!message?.guild) return;
-    if (!(await isFeatureEnabled(message.guild))) return;
 
     const panel = await getPanelForMessage(message);
     if (!panel) return;
+    if (!(await isFeatureEnabled(message.guild, panel))) return;
     if (["ADD", "REMOVE"].includes(panel.behavior || "TOGGLE")) return;
 
     const entry = findEntryForReaction(panel, reaction);
@@ -159,14 +164,13 @@ module.exports = {
    * @param {import("discord.js").ButtonInteraction} interaction
    */
   async handleButton(interaction) {
-    if (!(await isFeatureEnabled(interaction.guild))) {
-      return interaction.reply({ content: "Role panels are currently disabled.", flags: EPHEMERAL }).catch(() => {});
-    }
-
     const [, , messageId, roleId] = interaction.customId.split(":");
     const panel = await getPanelByMessage(messageId);
     if (!panel || panel.guild_id !== interaction.guild.id || !(panel.roles || []).some((entry) => entry.role_id === roleId)) {
       return interaction.reply({ content: "This role panel is no longer valid.", flags: EPHEMERAL }).catch(() => {});
+    }
+    if (!(await isFeatureEnabled(interaction.guild, panel))) {
+      return interaction.reply({ content: "Role panels are currently disabled.", flags: EPHEMERAL }).catch(() => {});
     }
 
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
@@ -205,14 +209,13 @@ module.exports = {
    * @param {import("discord.js").StringSelectMenuInteraction} interaction
    */
   async handleSelect(interaction) {
-    if (!(await isFeatureEnabled(interaction.guild))) {
-      return interaction.reply({ content: "Role panels are currently disabled.", flags: EPHEMERAL }).catch(() => {});
-    }
-
     const messageId = interaction.customId.split(":")[2];
     const panel = await getPanelByMessage(messageId);
     if (!panel || panel.guild_id !== interaction.guild.id) {
       return interaction.reply({ content: "This role panel is no longer valid.", flags: EPHEMERAL }).catch(() => {});
+    }
+    if (!(await isFeatureEnabled(interaction.guild, panel))) {
+      return interaction.reply({ content: "Role panels are currently disabled.", flags: EPHEMERAL }).catch(() => {});
     }
 
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);

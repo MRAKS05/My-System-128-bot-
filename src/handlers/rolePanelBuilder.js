@@ -452,7 +452,7 @@ function buildRoleModal(session, entry, guild) {
         inputWithValue(
           new TextInputBuilder()
             .setCustomId("style")
-            .setLabel("Button style (primary/secondary/success/danger)")
+            .setLabel("Button style (optional)")
             .setStyle(TextInputStyle.Short)
             .setMaxLength(20)
             .setRequired(false),

@@ -18,6 +18,7 @@ const {
   deletePanel,
 } = require("@schemas/ReactionRoles");
 const { getSetup, saveSetup, deleteSetup } = require("@schemas/ColorRoleSetup");
+const { getSettings } = require("@schemas/Guild");
 const { accentCard, buildV2Payload } = require("@helpers/Cards");
 const {
   createSession,
@@ -35,8 +36,10 @@ const {
   buildPalettePlan,
   missingChannelPermissions,
   preflight,
+  positionRolesBelowBot,
   buildStatusCard,
 } = require("@helpers/ColorRoles");
+const { validateRoleForPanel } = require("@helpers/RolePanelRules");
 const { error } = require("@helpers/Logger");
 
 const LAYOUT_OPTIONS = [
@@ -74,7 +77,7 @@ function wait(ms) {
 
 function buildSetupCard(session, guild, existingSetup) {
   const data = session.data;
-  const { plan, fatal, warnings } = preflight(
+  const { plan, fatal, warnings, hierarchy } = preflight(
     guild,
     existingSetup,
     data.customPalette,
@@ -82,6 +85,12 @@ function buildSetupCard(session, guild, existingSetup) {
     data.layout
   );
   const body = [];
+
+  if (hierarchy.highestName) {
+    body.push(
+      `**Role hierarchy:** my highest role is **${hierarchy.highestName}** (position ${hierarchy.highestPosition}). Colour roles must sit below it, so I will try to place them directly underneath. Discord does not let me move my own role or roles above it.`
+    );
+  }
 
   if (existingSetup) {
     body.push(
@@ -487,6 +496,24 @@ async function performSetup(interaction, session, guild, existingSetup) {
     return;
   }
 
+  const orderedRoleIds = plan.entries
+    .map((entry) => roleForPalette.get(entry.palette.name)?.id)
+    .filter(Boolean);
+  const placement = await positionRolesBelowBot(guild, orderedRoleIds);
+  if (placement.moved) await guild.roles.fetch().catch(() => null);
+
+  for (const planEntry of plan.entries) {
+    const item = planEntry.palette;
+    const mapped = roleForPalette.get(item.name);
+    if (!mapped) continue;
+    const fresh = guild.roles.cache.get(mapped.id) || mapped;
+    const issue = validateRoleForPanel(guild, fresh);
+    if (issue) {
+      roleForPalette.delete(item.name);
+      skipped.push(`${item.name}: ${issue}`);
+    }
+  }
+
   const entries = [];
   for (const planEntry of plan.entries) {
     const item = planEntry.palette;
@@ -502,7 +529,9 @@ async function performSetup(interaction, session, guild, existingSetup) {
   }
   if (entries.length === 0) {
     for (const role of newlyCreated.reverse()) await deleteRoleSafely(guild, role);
-    data.error = "No usable palette roles are available — resolve the palette conflicts first.";
+    data.error = `No usable palette roles are available${
+      skipped.length ? ` (${skipped.slice(0, 3).join("; ")})` : ""
+    } — fix role hierarchy or conflicts and try again.`;
     data.notice = null;
     return;
   }
@@ -541,6 +570,11 @@ async function performSetup(interaction, session, guild, existingSetup) {
     .map((entry) => roleForPalette.get(entry.palette.name)?.id)
     .filter(Boolean);
 
+  const settings = await getSettings(guild);
+  if (!settings.reaction_roles) settings.reaction_roles = { enabled: true };
+  else settings.reaction_roles.enabled = true;
+  await settings.save();
+
   await saveSetup(guild.id, {
     channel_id: channel.id,
     panel_message_id: posted.messageId,
@@ -551,10 +585,14 @@ async function performSetup(interaction, session, guild, existingSetup) {
     excluded_palette: data.excludedPalette || [],
   });
 
+  const placementNote =
+    !placement.moved && orderedRoleIds.length > 0
+      ? ` · Could not move colour roles directly under my role (${placement.reason}) — make sure my bot role is above the colour roles.`
+      : "";
   data.done = true;
   data.error = null;
-  data.notice = `Panel posted in ${channel.toString()} — ${posted.url}${
-    skipped.length ? ` · Skipped conflicts: ${skipped.slice(0, 3).join("; ")}` : ""
+  data.notice = `Panel posted in ${channel.toString()} — ${posted.url}${placementNote}${
+    skipped.length ? ` · Skipped roles: ${skipped.slice(0, 3).join("; ")}` : ""
   }`;
 }
 

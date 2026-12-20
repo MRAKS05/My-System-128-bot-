@@ -153,6 +153,18 @@ function preflight(guild, existingSetup, customPalette = [], excludedPalette = [
   const manage = canManageRoles(guild);
   if (!manage.ok) fatal.push(manage.error);
 
+  const highest = guild.members?.me?.roles?.highest;
+  const hierarchy = {
+    highestName: highest?.name || null,
+    highestPosition: highest?.position ?? null,
+    canPosition: Boolean(highest && highest.position > 1),
+  };
+  if (highest && highest.position <= 1) {
+    warnings.push(
+      `My highest role (${highest.toString()}) is at the bottom of the role list. Move my bot role higher so colour roles can sit underneath it.`
+    );
+  }
+
   const usableCount = plan.entries.filter((entry) => entry.status !== "conflict").length;
   if (usableCount === 0) fatal.push("No usable palette colours are available — resolve palette conflicts first.");
   if (layout) {
@@ -170,7 +182,52 @@ function preflight(guild, existingSetup, customPalette = [], excludedPalette = [
     warnings.push(`Only ${availableSlots - plan.createCount} role slot(s) will remain after setup.`);
   }
 
-  return { plan, fatal, warnings, availableSlots };
+  return { plan, fatal, warnings, availableSlots, hierarchy };
+}
+
+/**
+ * Best-effort: place colour roles directly underneath the bot's highest role.
+ * Discord does not allow moving the bot's own role or roles above it.
+ * @param {import("discord.js").Guild} guild
+ * @param {string[]} roleIds
+ */
+async function positionRolesBelowBot(guild, roleIds) {
+  const me = guild.members?.me;
+  if (!me) return { moved: false, reason: "I could not resolve my server member." };
+  await guild.roles.fetch().catch(() => null);
+  const botRole = guild.roles.cache.get(me.roles.highest?.id) || me.roles.highest;
+  if (!botRole) return { moved: false, reason: "I could not resolve my highest role." };
+  if (botRole.position <= 1) {
+    return {
+      moved: false,
+      reason: `My highest role (${botRole.toString()}) is at the bottom of the role list — move my bot role higher.`,
+    };
+  }
+
+  const roles = (Array.isArray(roleIds) ? roleIds : [])
+    .map((id) => guild.roles.cache.get(id))
+    .filter((role) => role && role.id !== guild.id && role.id !== botRole.id && role.position < botRole.position);
+  if (roles.length === 0) {
+    return { moved: false, reason: "No colour roles are below my highest role." };
+  }
+
+  const positions = roles
+    .map((role, index) => ({ role: role.id, position: botRole.position - 1 - index }))
+    .filter((item) => item.position >= 1);
+  if (positions.length === 0) {
+    return { moved: false, reason: "My highest role is too low to fit colour roles underneath it." };
+  }
+  if (roles.every((role, index) => role.position === botRole.position - 1 - index)) {
+    return { moved: true, reason: null };
+  }
+
+  try {
+    await guild.roles.setPositions(positions);
+    await guild.roles.fetch().catch(() => null);
+    return { moved: true, reason: null };
+  } catch (ex) {
+    return { moved: false, reason: ex?.message || "Failed to move colour roles." };
+  }
 }
 
 /**
@@ -243,5 +300,6 @@ module.exports = {
   buildPalettePlan,
   missingChannelPermissions,
   preflight,
+  positionRolesBelowBot,
   buildStatusCard,
 };

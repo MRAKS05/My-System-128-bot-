@@ -303,6 +303,7 @@ module.exports = {
   buildPanelCard,
   buildPanelPayload,
   buildLegacyPanelPayload,
+  buildRoleRows,
   refreshPanelMessage,
   ensurePanelReactions,
   reactionMatchesEntry,

@@ -16,6 +16,7 @@ const {
 const { EMBED_COLORS } = require("@root/config");
 
 const ACCENT_PRESETS = [
+  { name: "System 128", value: EMBED_COLORS.BOT_EMBED },
   { name: "Blurple", value: "#5865F2" },
   { name: "Green", value: "#57F287" },
   { name: "Amber", value: "#FEE75C" },
