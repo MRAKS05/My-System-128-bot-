@@ -206,6 +206,12 @@ function buildEditorCards(session, guild) {
   return [buildPreviewCard(session), buildControlsCard(session, guild)];
 }
 
+function inputWithValue(builder, value) {
+  const text = String(value ?? "");
+  if (text.length > 0) builder.setValue(text);
+  return builder;
+}
+
 function buildContentModal(session) {
   const data = session.data;
   return new ModalBuilder()
@@ -213,31 +219,37 @@ function buildContentModal(session) {
     .setTitle("Embed content")
     .addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("heading")
-          .setLabel("Heading")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(256)
-          .setRequired(false)
-          .setValue(String(data.heading || "").slice(0, 256))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("heading")
+            .setLabel("Heading")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(256)
+            .setRequired(false),
+          String(data.heading || "").slice(0, 256)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("body")
-          .setLabel("Body")
-          .setStyle(TextInputStyle.Paragraph)
-          .setMaxLength(4000)
-          .setRequired(false)
-          .setValue(String(data.body || "").slice(0, 4000))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("body")
+            .setLabel("Body")
+            .setStyle(TextInputStyle.Paragraph)
+            .setMaxLength(4000)
+            .setRequired(false),
+          String(data.body || "").slice(0, 4000)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("footer")
-          .setLabel("Footer")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(1024)
-          .setRequired(false)
-          .setValue(String(data.footer || "").slice(0, 1024))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("footer")
+            .setLabel("Footer")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(1024)
+            .setRequired(false),
+          String(data.footer || "").slice(0, 1024)
+        )
       )
     );
 }
@@ -265,13 +277,15 @@ function buildImagesModal(session) {
     .setTitle("Embed images / videos")
     .addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("urls")
-          .setLabel("One https URL per line (up to 10, blank to clear)")
-          .setStyle(TextInputStyle.Paragraph)
-          .setMaxLength(4000)
-          .setRequired(false)
-          .setValue((session.data.images || []).join("\n").slice(0, 4000))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("urls")
+            .setLabel("One https URL per line (up to 10, blank to clear)")
+            .setStyle(TextInputStyle.Paragraph)
+            .setMaxLength(4000)
+            .setRequired(false),
+          (session.data.images || []).join("\n").slice(0, 4000)
+        )
       )
     );
 }

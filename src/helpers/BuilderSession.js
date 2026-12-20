@@ -117,8 +117,12 @@ async function updateEditor(interaction, components, { ephemeral = false } = {})
     return interaction.reply(payload);
   }
   if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
-    if (!interaction.deferred && !interaction.replied) await interaction.deferUpdate().catch(() => {});
-    return interaction.editReply(payload);
+    if (interaction.isModalSubmit() && !interaction.isFromMessage()) {
+      if (interaction.deferred || interaction.replied) return interaction.editReply(payload);
+      return interaction.reply(payload);
+    }
+    if (interaction.deferred || interaction.replied) return interaction.editReply(payload);
+    return interaction.update(payload);
   }
   if (interaction.deferred || interaction.replied) return interaction.editReply(payload);
   return interaction.reply(payload);

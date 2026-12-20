@@ -368,34 +368,46 @@ function buildLookModal(session) {
     .setTitle("Role panel look")
     .addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("title")
-          .setLabel("Panel title")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(200)
-          .setRequired(false)
-          .setValue(String(data.title || "").slice(0, 200))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("title")
+            .setLabel("Panel title")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(200)
+            .setRequired(false),
+          String(data.title || "").slice(0, 200)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("description")
-          .setLabel("Panel description")
-          .setStyle(TextInputStyle.Paragraph)
-          .setMaxLength(1000)
-          .setRequired(false)
-          .setValue(String(data.description || "").slice(0, 1000))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("description")
+            .setLabel("Panel description")
+            .setStyle(TextInputStyle.Paragraph)
+            .setMaxLength(1000)
+            .setRequired(false),
+          String(data.description || "").slice(0, 1000)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("accent")
-          .setLabel("Accent hex colour (blank = default)")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(7)
-          .setRequired(false)
-          .setPlaceholder("#5865F2")
-          .setValue(String(data.color || "").slice(0, 7))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("accent")
+            .setLabel("Accent hex colour (blank = default)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(7)
+            .setRequired(false)
+            .setPlaceholder("#5865F2"),
+          String(data.color || "").slice(0, 7)
+        )
       )
     );
+}
+
+function inputWithValue(builder, value) {
+  const text = String(value ?? "");
+  if (text.length > 0) builder.setValue(text);
+  return builder;
 }
 
 function buildRoleModal(session, entry, guild) {
@@ -404,40 +416,48 @@ function buildRoleModal(session, entry, guild) {
     .setTitle("Edit panel role")
     .addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("label")
-          .setLabel("Label")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(80)
-          .setRequired(false)
-          .setValue(String(entry.label || guild.roles.cache.get(entry.role_id)?.name || "").slice(0, 80))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("label")
+            .setLabel("Label")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(80)
+            .setRequired(false),
+          String(entry.label || guild.roles.cache.get(entry.role_id)?.name || "").slice(0, 80)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("emoji")
-          .setLabel("Emoji (optional)")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(100)
-          .setRequired(false)
-          .setValue(emoteInputValue(guild, entry.emote).slice(0, 100))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("emoji")
+            .setLabel("Emoji (optional)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(100)
+            .setRequired(false),
+          emoteInputValue(guild, entry.emote).slice(0, 100)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("description")
-          .setLabel("Description (select option, optional)")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(100)
-          .setRequired(false)
-          .setValue(String(entry.description || "").slice(0, 100))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("description")
+            .setLabel("Description (select option, optional)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(100)
+            .setRequired(false),
+          String(entry.description || "").slice(0, 100)
+        )
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("style")
-          .setLabel("Button style (primary/secondary/success/danger)")
-          .setStyle(TextInputStyle.Short)
-          .setMaxLength(20)
-          .setRequired(false)
-          .setValue(String(entry.style || "").slice(0, 20))
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("style")
+            .setLabel("Button style (primary/secondary/success/danger)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(20)
+            .setRequired(false),
+          String(entry.style || "").slice(0, 20)
+        )
       )
     );
 }
