@@ -1,7 +1,6 @@
 const { commandHandler, automodHandler, statsHandler } = require("@src/handlers");
 const { PREFIX_COMMANDS, GUILD_ONLY } = require("@root/config");
 const { getSettings } = require("@schemas/Guild");
-const { logMessageCreate } = require("@helpers/LogUtils");
 const { getAfk, clearAfk, afkTimestamp, relativeTimestamp, addPing, drainPings } = require("@helpers/Afk");
 const { parseCommand, isEmptyInvocation } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
@@ -20,8 +19,6 @@ module.exports = async (client, message) => {
   if (GUILD_ONLY.ENABLED && !GUILD_ONLY.GUILD_IDS.includes(message.guild.id)) return;
   const settings = await getSettings(message.guild);
 
-  // log every visible message, including bot output, then stop command processing for bots
-  logMessageCreate(message, settings).catch(() => {});
   scheduleChannelAutoDelete(message, settings);
   if (message.author.bot) return;
 

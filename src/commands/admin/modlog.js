@@ -53,6 +53,10 @@ async function setChannel(targetChannel, settings) {
     return "It is already disabled";
   }
 
+  if (targetChannel && settings.message_log?.channel_id === targetChannel.id) {
+    return "The mod-log channel must be different from the message-log channel.";
+  }
+
   if (targetChannel && !targetChannel.canSendEmbeds()) {
     return "Ugh! I cannot send logs to that channel? I need the `Write Messages` and `Embed Links` permissions in that channel";
   }

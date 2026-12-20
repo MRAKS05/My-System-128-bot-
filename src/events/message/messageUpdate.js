@@ -1,4 +1,4 @@
-const { logMessageUpdate } = require("@helpers/LogUtils");
+const { logMessageUpdate } = require("@helpers/MessageLog");
 const { getSettings } = require("@schemas/Guild");
 const { automodHandler } = require("@src/handlers");
 

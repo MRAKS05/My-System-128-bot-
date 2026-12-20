@@ -1,10 +1,13 @@
 const { getSettings } = require("@schemas/Guild");
 const {
+  colorRoleHandler,
   commandHandler,
   contextHandler,
+  embedBuilderHandler,
   forumPostHandler,
   quoteHandler,
   reactionRoleHandler,
+  rolePanelBuilderHandler,
   statsHandler,
   suggestionHandler,
   tempVoiceHandler,
@@ -70,6 +73,13 @@ module.exports = async (client, interaction) => {
     interaction.isModalSubmit()
   ) {
     return forumPostHandler.handleModal(interaction);
+  }
+
+  // Visual builders and colour-role setup flows
+  if (typeof interaction.customId === "string") {
+    if (interaction.customId.startsWith("eb:")) return embedBuilderHandler.handleInteraction(interaction);
+    if (interaction.customId.startsWith("rpb:")) return rolePanelBuilderHandler.handleInteraction(interaction);
+    if (interaction.customId.startsWith("cr:")) return colorRoleHandler.handleInteraction(interaction);
   }
 
   // Reaction role panels (buttons / select menus)

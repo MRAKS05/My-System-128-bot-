@@ -120,6 +120,10 @@ const Schema = new mongoose.Schema({
   quotes_channel_id: String,
   modlog_channel: String,
   msglog_channels: { type: [String], default: [] },
+  message_log: {
+    channel_id: String,
+    mode: { type: String, enum: ["TEXT", "ATTACHMENTS", "BOTH"], default: "BOTH" },
+  },
   mod_roles: { type: [String], default: [] },
   forum_review_nudges: [
     {

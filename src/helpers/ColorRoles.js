@@ -1,0 +1,202 @@
+const { EMBED_COLORS } = require("@root/config");
+const { accentCard } = require("@helpers/Cards");
+const { canManageRoles, validateRoleForPanel } = require("@helpers/RolePanelRules");
+
+const PALETTE = [
+  { name: "Red", color: "#ED4245", emoji: "🟥" },
+  { name: "Orange", color: "#E67E22", emoji: "🟧" },
+  { name: "Yellow", color: "#FEE75C", emoji: "🟨" },
+  { name: "Green", color: "#57F287", emoji: "🟩" },
+  { name: "Blue", color: "#5865F2", emoji: "🟦" },
+  { name: "Purple", color: "#9B59B6", emoji: "🟪" },
+  { name: "Pink", color: "#EB459E", emoji: "💗" },
+  { name: "Brown", color: "#8B5A2B", emoji: "🟫" },
+  { name: "Black", color: "#23272A", emoji: "⬛" },
+  { name: "White", color: "#FFFFFF", emoji: "⬜" },
+];
+
+const MAX_GUILD_ROLES = 250;
+
+function paletteRoleName(item) {
+  return `Color · ${item.name}`;
+}
+
+function hexToInt(hex) {
+  return Number.parseInt(String(hex || "").replace(/^#/, ""), 16) || 0;
+}
+
+function roleHex(role) {
+  return `#${Number(role?.color || 0).toString(16).padStart(6, "0").toUpperCase()}`;
+}
+
+/**
+ * Build a plan for each palette role: keep tracked, reuse exact existing, create, or conflict
+ * @param {import("discord.js").Guild} guild
+ * @param {object|null} existingSetup
+ */
+function buildPalettePlan(guild, existingSetup) {
+  const tracked = new Set(existingSetup?.created_role_ids || []);
+  const trackedRoles = [...guild.roles.cache.values()].filter((role) => tracked.has(role.id) && role.id !== guild.id);
+  const usedTracked = new Set();
+  const entries = [];
+
+  for (const item of PALETTE) {
+    const name = paletteRoleName(item);
+    const color = hexToInt(item.color);
+
+    const kept = trackedRoles.find((role) => !usedTracked.has(role.id) && role.name === name);
+    if (kept) {
+      usedTracked.add(kept.id);
+      const issue = validateRoleForPanel(guild, kept);
+      if (issue) {
+        entries.push({ palette: item, name, status: "conflict", role: kept, reason: issue });
+      } else {
+        entries.push({ palette: item, name, status: "keep", role: kept, reason: null });
+      }
+      continue;
+    }
+
+    const named = [...guild.roles.cache.values()].filter((role) => role.id !== guild.id && role.name === name);
+    if (named.length > 0) {
+      const exact = named.find((role) => {
+        const zeroPerms = BigInt(role.permissions.bitfield) === 0n;
+        return role.color === color && zeroPerms && !validateRoleForPanel(guild, role);
+      });
+      if (exact) {
+        entries.push({ palette: item, name, status: "reuse", role: exact, reason: null });
+        continue;
+      }
+      const role = named[0];
+      const issue = validateRoleForPanel(guild, role);
+      let reason = issue;
+      if (!reason && role.color !== color) {
+        reason = `existing role colour is ${roleHex(role)} instead of ${item.color}`;
+      }
+      if (!reason && BigInt(role.permissions.bitfield) !== 0n) reason = "existing role has permissions";
+      entries.push({
+        palette: item,
+        name,
+        status: "conflict",
+        role,
+        reason: reason || "existing role conflicts with the palette",
+      });
+      continue;
+    }
+
+    entries.push({ palette: item, name, status: "create", role: null, reason: null });
+  }
+
+  const createCount = entries.filter((entry) => entry.status === "create").length;
+  return {
+    entries,
+    createCount,
+    reuseCount: entries.filter((entry) => entry.status === "reuse").length,
+    keepCount: entries.filter((entry) => entry.status === "keep").length,
+    conflictCount: entries.filter((entry) => entry.status === "conflict").length,
+  };
+}
+
+/**
+ * @param {import("discord.js").Guild} guild
+ * @param {import("discord.js").TextChannel} channel
+ * @param {string} layout
+ */
+function missingChannelPermissions(guild, channel, layout) {
+  const me = guild.members.me;
+  if (!me) return ["ViewChannel", "SendMessages"];
+  const needed = ["ViewChannel", "SendMessages", "EmbedLinks"];
+  if (layout === "REACTION") needed.push("AddReactions", "ReadMessageHistory");
+  const perms = channel?.permissionsFor?.(me);
+  if (!perms) return needed;
+  return needed.filter((perm) => !perms.has(perm));
+}
+
+/**
+ * Preflight checks for a colour role setup
+ * @param {import("discord.js").Guild} guild
+ * @param {object|null} existingSetup
+ */
+function preflight(guild, existingSetup) {
+  const plan = buildPalettePlan(guild, existingSetup);
+  const fatal = [];
+  const warnings = [];
+
+  const manage = canManageRoles(guild);
+  if (!manage.ok) fatal.push(manage.error);
+
+  const existingCount = guild.roles.cache.size;
+  const availableSlots = Math.max(0, MAX_GUILD_ROLES - existingCount);
+  if (plan.createCount > availableSlots) {
+    fatal.push(`Only ${availableSlots} role slot(s) available, but ${plan.createCount} new role(s) are needed.`);
+  } else if (availableSlots - plan.createCount < 3) {
+    warnings.push(`Only ${availableSlots - plan.createCount} role slot(s) will remain after setup.`);
+  }
+
+  return { plan, fatal, warnings, availableSlots };
+}
+
+/**
+ * Build the status card for /colorroles status
+ * @param {import("discord.js").Guild} guild
+ * @param {object|null} setup
+ */
+function buildStatusCard(guild, setup) {
+  if (!setup) {
+    return accentCard({
+      accent: EMBED_COLORS.BOT_EMBED,
+      eyebrow: "SYSTEM 128 // COLOUR ROLES",
+      heading: "Colour roles status",
+      body: "No colour role setup is configured. Run `/colorroles setup` to create the palette.",
+      footer: "SYSTEM 128 // colour roles",
+    });
+  }
+
+  const channel = setup.channel_id ? guild.channels.cache.get(setup.channel_id) : null;
+  const panelLink =
+    setup.channel_id && setup.panel_message_id
+      ? `https://discord.com/channels/${guild.id}/${setup.channel_id}/${setup.panel_message_id}`
+      : null;
+  const managed = [];
+  const reused = [];
+  const missing = [];
+
+  for (const id of setup.created_role_ids || []) {
+    const role = guild.roles.cache.get(id);
+    if (role) managed.push(`• ${role.toString()} (\`${id}\`)`);
+    else missing.push(`• \`${id}\` (managed role missing)`);
+  }
+  for (const id of setup.reused_role_ids || []) {
+    const role = guild.roles.cache.get(id);
+    if (role) reused.push(`• ${role.toString()} (\`${id}\`)`);
+    else missing.push(`• \`${id}\` (reused role missing)`);
+  }
+
+  const body = [
+    `**Layout:** ${setup.layout || "SELECT"}`,
+    panelLink
+      ? `**Panel:** ${channel ? channel.toString() : `<#${setup.channel_id}>`} — [open panel](${panelLink})`
+      : "**Panel:** not posted / removed",
+    `**Managed (bot-created) roles (${managed.length}):**\n${managed.length ? managed.join("\n") : "None"}`,
+    `**Reused roles (${reused.length}):**\n${reused.length ? reused.join("\n") : "None"}`,
+    `**Missing roles (${missing.length}):**\n${missing.length ? missing.join("\n") : "None"}`,
+  ];
+
+  return accentCard({
+    accent: EMBED_COLORS.BOT_EMBED,
+    eyebrow: "SYSTEM 128 // COLOUR ROLES",
+    heading: "Colour roles status",
+    body,
+    footer: "SYSTEM 128 // colour roles",
+  });
+}
+
+module.exports = {
+  PALETTE,
+  MAX_GUILD_ROLES,
+  paletteRoleName,
+  hexToInt,
+  buildPalettePlan,
+  missingChannelPermissions,
+  preflight,
+  buildStatusCard,
+};

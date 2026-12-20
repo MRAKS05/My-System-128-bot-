@@ -1,6 +1,7 @@
 const { EmbedBuilder } = require("discord.js");
 const { getSettings } = require("@schemas/Guild");
-const { logMessageDelete, sendLog } = require("@helpers/LogUtils");
+const { sendLog } = require("@helpers/LogUtils");
+const { logMessageDelete } = require("@helpers/MessageLog");
 const { automodHandler } = require("@src/handlers");
 const { consumeBotDeleted } = require("@helpers/BotDeleted");
 
@@ -9,10 +10,10 @@ const { consumeBotDeleted } = require("@helpers/BotDeleted");
  * @param {import('discord.js').Message|import('discord.js').PartialMessage} message
  */
 module.exports = async (client, message) => {
-  if (message.partial) return;
   if (!message.guild) return;
 
   logMessageDelete(message).catch(() => {});
+  if (message.partial) return;
   if (message.author?.bot) return;
 
   // ignore messages deleted by automod, purge, channel auto-delete, etc.

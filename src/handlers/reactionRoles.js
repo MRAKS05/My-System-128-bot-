@@ -1,6 +1,8 @@
 const { getPanelByMessage, getPanel } = require("@schemas/ReactionRoles");
 const { getSettings } = require("@schemas/Guild");
 const { MessageFlags } = require("discord.js");
+const { resolveRoleForPanel } = require("@helpers/RolePanelRules");
+const { reactionMatchesEntry } = require("@helpers/RolePanels");
 
 const EPHEMERAL = MessageFlags.Ephemeral;
 
@@ -20,98 +22,135 @@ async function isFeatureEnabled(guild) {
  * @param {import("discord.js").MessageReaction} reaction
  */
 function findEntryForReaction(panel, reaction) {
-  const { emoji } = reaction;
-  const candidates = new Set([emoji.id, emoji.name, emoji.toString()].filter(Boolean));
-  return (panel.roles || []).find((entry) => candidates.has(entry.emote));
+  return (panel.roles || []).find((entry) => reactionMatchesEntry(reaction, entry));
 }
 
-/**
- * Resolve a manageable role or return an error message
- * @param {import("discord.js").Guild} guild
- * @param {string} roleId
- */
 async function resolveRole(guild, roleId) {
-  const role = guild.roles.cache.get(roleId) || (await guild.roles.fetch(roleId).catch(() => null));
-  if (!role) return { role: null, error: "That role no longer exists." };
-  if (role.id === guild.id) return { role: null, error: "Cannot assign the @everyone role." };
-  if (role.managed) return { role: null, error: "That role is managed by an integration." };
-  const me = guild.members.me;
-  if (!me?.permissions.has("ManageRoles")) return { role: null, error: "I lack the ManageRoles permission." };
-  if (role.position >= me.roles.highest.position) {
-    return { role: null, error: "That role is above my highest role." };
-  }
-  return { role, error: null };
+  return resolveRoleForPanel(guild, roleId);
 }
 
-/**
- * Remove the other roles belonging to the same panel (UNIQUE behavior)
- * @param {import("discord.js").GuildMember} member
- * @param {object} panel
- * @param {string} keepRoleId
- */
+async function getPanelForMessage(message) {
+  const guildId = message.guildId || message.guild?.id;
+  let panel = getPanel(guildId, message.channelId, message.id);
+  if (!panel) panel = await getPanelByMessage(message.id);
+  if (!panel) return null;
+  if (panel.guild_id !== guildId || panel.channel_id !== message.channelId) return null;
+  return panel;
+}
+
 async function removeOtherPanelRoles(member, panel, keepRoleId) {
+  const removed = [];
   const others = (panel.roles || []).filter((entry) => entry.role_id !== keepRoleId);
   for (const entry of others) {
     if (!member.roles.cache.has(entry.role_id)) continue;
     const { role } = await resolveRole(member.guild, entry.role_id);
-    if (role) await member.roles.remove(role, "Reaction role (unique)").catch(() => {});
+    if (!role) continue;
+    await member.roles.remove(role, "Reaction role (unique)").catch(() => {});
+    removed.push(role);
+  }
+  return removed;
+}
+
+async function removeOtherReactions(message, panel, keepRoleId, userId) {
+  const me = message.guild?.members?.me;
+  if (!me?.permissions.has("ManageMessages")) return;
+  for (const entry of panel.roles || []) {
+    if (entry.role_id === keepRoleId) continue;
+    for (const reaction of message.reactions.cache.values()) {
+      if (!reactionMatchesEntry(reaction, entry)) continue;
+      await reaction.users.remove(userId).catch(() => {});
+    }
   }
 }
 
 async function addRole(member, role) {
   if (member.roles.cache.has(role.id)) return false;
-  await member.roles.add(role, "Reaction role").catch(() => {});
+  await member.roles.add(role, "Role panel").catch(() => {});
   return true;
 }
 
 async function removeRole(member, role) {
   if (!member.roles.cache.has(role.id)) return false;
-  await member.roles.remove(role, "Reaction role").catch(() => {});
+  await member.roles.remove(role, "Role panel").catch(() => {});
   return true;
+}
+
+function buildConfirmation(added, removed, skipped = []) {
+  const lines = [];
+  if (added.length === 0 && removed.length === 0 && skipped.length === 0) {
+    return "`SYSTEM 128 // NO CHANGES` — your roles already match that selection.";
+  }
+  lines.push("`SYSTEM 128 // ROLES UPDATED`");
+  if (added.length) lines.push(`**Added:** ${added.map((role) => role.toString()).join(", ")}`);
+  if (removed.length) lines.push(`**Removed:** ${removed.map((role) => role.toString()).join(", ")}`);
+  if (skipped.length) lines.push(`**Skipped:** ${skipped.join("; ")}`);
+  return lines.join("\n").slice(0, 1900);
+}
+
+async function ensureReadyReaction(reaction, user) {
+  if (reaction.partial) await reaction.fetch().catch(() => null);
+  if (user?.partial) await user.fetch().catch(() => null);
+  let message = reaction.message;
+  if (message?.partial) {
+    const fetched = await message.fetch().catch(() => null);
+    if (fetched) message = fetched;
+  }
+  return message;
 }
 
 module.exports = {
   async handleReactionAdd(reaction, user) {
-    const { message } = reaction;
+    if (!user || user.bot) return;
+    const message = await ensureReadyReaction(reaction, user);
     if (!message?.guild) return;
     if (!(await isFeatureEnabled(message.guild))) return;
 
-    const panel = getPanel(message.guildId, message.channelId, message.id);
+    const panel = await getPanelForMessage(message);
     if (!panel) return;
-
     const entry = findEntryForReaction(panel, reaction);
     if (!entry) return;
 
     const member = await message.guild.members.fetch(user.id).catch(() => null);
     if (!member) return;
-    const { role } = await resolveRole(message.guild, entry.role_id);
-    if (!role) return;
+    const { role, error } = await resolveRole(message.guild, entry.role_id);
+    if (!role) {
+      await user.send(`Role panel: ${error}`).catch(() => {});
+      return;
+    }
 
     const behavior = panel.behavior || "TOGGLE";
     if (behavior === "REMOVE") {
       await removeRole(member, role);
       return;
     }
-    if (behavior === "UNIQUE") await removeOtherPanelRoles(member, panel, role.id);
+    if (behavior === "UNIQUE") {
+      await removeOtherPanelRoles(member, panel, role.id);
+      await addRole(member, role);
+      await removeOtherReactions(message, panel, role.id, user.id);
+      return;
+    }
     await addRole(member, role);
   },
 
   async handleReactionRemove(reaction, user) {
-    const { message } = reaction;
+    if (!user || user.bot) return;
+    const message = await ensureReadyReaction(reaction, user);
     if (!message?.guild) return;
     if (!(await isFeatureEnabled(message.guild))) return;
 
-    const panel = getPanel(message.guildId, message.channelId, message.id);
+    const panel = await getPanelForMessage(message);
     if (!panel) return;
     if (["ADD", "REMOVE"].includes(panel.behavior || "TOGGLE")) return;
 
     const entry = findEntryForReaction(panel, reaction);
     if (!entry) return;
-
     const member = await message.guild.members.fetch(user.id).catch(() => null);
     if (!member) return;
-    const { role } = await resolveRole(message.guild, entry.role_id);
-    if (!role) return;
+    const { role, error } = await resolveRole(message.guild, entry.role_id);
+    if (!role) {
+      await user.send(`Role panel: ${error}`).catch(() => {});
+      return;
+    }
     await removeRole(member, role);
   },
 
@@ -125,8 +164,8 @@ module.exports = {
     }
 
     const [, , messageId, roleId] = interaction.customId.split(":");
-    const panel = await getPanel(interaction.guild.id, null, messageId) || (await getPanelByMessage(messageId));
-    if (!panel || !(panel.roles || []).some((entry) => entry.role_id === roleId)) {
+    const panel = await getPanelByMessage(messageId);
+    if (!panel || panel.guild_id !== interaction.guild.id || !(panel.roles || []).some((entry) => entry.role_id === roleId)) {
       return interaction.reply({ content: "This role panel is no longer valid.", flags: EPHEMERAL }).catch(() => {});
     }
 
@@ -137,33 +176,28 @@ module.exports = {
 
     const behavior = panel.behavior || "TOGGLE";
     const has = member.roles.cache.has(role.id);
-    let granted;
+    const added = [];
+    const removed = [];
+
     if (behavior === "ADD") {
-      granted = (await addRole(member, role)) || has;
+      if (!has && (await addRole(member, role))) added.push(role);
     } else if (behavior === "REMOVE") {
-      granted = false;
-      await removeRole(member, role);
+      if (has && (await removeRole(member, role))) removed.push(role);
     } else if (behavior === "UNIQUE") {
       if (has) {
-        granted = false;
-        await removeRole(member, role);
+        if (await removeRole(member, role)) removed.push(role);
       } else {
-        await removeOtherPanelRoles(member, panel, role.id);
-        granted = (await addRole(member, role)) || true;
+        removed.push(...(await removeOtherPanelRoles(member, panel, role.id)));
+        await addRole(member, role);
+        added.push(role);
       }
-    } else {
-      if (has) {
-        granted = false;
-        await removeRole(member, role);
-      } else {
-        granted = (await addRole(member, role)) || true;
-      }
+    } else if (has) {
+      if (await removeRole(member, role)) removed.push(role);
+    } else if (await addRole(member, role)) {
+      added.push(role);
     }
 
-    const text = granted
-      ? `\`SYSTEM 128 // ROLE GRANTED\` — ${role.toString()} is now yours.`
-      : `\`SYSTEM 128 // ROLE REVOKED\` — ${role.toString()} was removed.`;
-    return interaction.reply({ content: text, flags: EPHEMERAL }).catch(() => {});
+    return interaction.reply({ content: buildConfirmation(added, removed), flags: EPHEMERAL }).catch(() => {});
   },
 
   /**
@@ -176,55 +210,60 @@ module.exports = {
     }
 
     const messageId = interaction.customId.split(":")[2];
-    const panel = (await getPanelByMessage(messageId)) || (await getPanel(interaction.guild.id, null, messageId));
-    if (!panel) {
+    const panel = await getPanelByMessage(messageId);
+    if (!panel || panel.guild_id !== interaction.guild.id) {
       return interaction.reply({ content: "This role panel is no longer valid.", flags: EPHEMERAL }).catch(() => {});
     }
 
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
     if (!member) return interaction.reply({ content: "Could not resolve your membership.", flags: EPHEMERAL }).catch(() => {});
 
-    const selected = new Set(interaction.values || []);
     const behavior = panel.behavior || "TOGGLE";
-    const panelRoles = panel.roles || [];
-    const validSelected = new Set(panelRoles.filter((entry) => selected.has(entry.role_id)).map((e) => e.role_id));
+    const panelRoles = (panel.roles || []).slice(0, 25);
+    const selected = new Set((interaction.values || []).slice(0, 25));
+    const validSelected = new Set(panelRoles.filter((entry) => selected.has(entry.role_id)).map((entry) => entry.role_id));
 
-    let changed = 0;
+    const added = [];
+    const removed = [];
+    const skipped = [];
 
-    if (behavior === "ADD" || behavior === "REMOVE") {
-      for (const roleId of validSelected) {
-        const { role } = await resolveRole(interaction.guild, roleId);
-        if (!role) continue;
-        if (behavior === "ADD") {
-          if ((await addRole(member, role)) || member.roles.cache.has(role.id)) changed += 1;
-        } else if (await removeRole(member, role)) changed += 1;
+    const applyAdd = async (roleId) => {
+      const { role, error } = await resolveRole(interaction.guild, roleId);
+      if (!role) {
+        skipped.push(error || `\`${roleId}\``);
+        return;
       }
-    } else if (behavior === "UNIQUE") {
+      if (!member.roles.cache.has(role.id) && (await addRole(member, role))) added.push(role);
+    };
+    const applyRemove = async (roleId) => {
+      const { role, error } = await resolveRole(interaction.guild, roleId);
+      if (!role) {
+        skipped.push(error || `\`${roleId}\``);
+        return;
+      }
+      if (member.roles.cache.has(role.id) && (await removeRole(member, role))) removed.push(role);
+    };
+
+    if (behavior === "UNIQUE") {
       const keepId = [...validSelected][0] || null;
       for (const entry of panelRoles) {
         if (entry.role_id === keepId) continue;
-        if (!member.roles.cache.has(entry.role_id)) continue;
-        const { role } = await resolveRole(interaction.guild, entry.role_id);
-        if (role && (await removeRole(member, role))) changed += 1;
+        await applyRemove(entry.role_id);
       }
-      if (keepId) {
-        const { role } = await resolveRole(interaction.guild, keepId);
-        if (role && ((await addRole(member, role)) || member.roles.cache.has(role.id))) changed += 1;
-      }
+      if (keepId) await applyAdd(keepId);
+    } else if (behavior === "ADD") {
+      for (const roleId of validSelected) await applyAdd(roleId);
+    } else if (behavior === "REMOVE") {
+      for (const roleId of validSelected) await applyRemove(roleId);
     } else {
-      // TOGGLE multi-select: selected roles are added, unselected panel roles removed
       for (const entry of panelRoles) {
-        const { role } = await resolveRole(interaction.guild, entry.role_id);
-        if (!role) continue;
-        if (validSelected.has(entry.role_id)) {
-          if ((await addRole(member, role)) || member.roles.cache.has(role.id)) changed += 1;
-        } else if (await removeRole(member, role)) changed += 1;
+        if (validSelected.has(entry.role_id)) await applyAdd(entry.role_id);
+        else await applyRemove(entry.role_id);
       }
     }
 
-    const text = changed
-      ? "`SYSTEM 128 // ROLES UPDATED` — your role panel selection is saved."
-      : "`SYSTEM 128 // NO CHANGES` — your roles already match that selection.";
-    return interaction.reply({ content: text, flags: EPHEMERAL }).catch(() => {});
+    return interaction
+      .reply({ content: buildConfirmation(added, removed, [...new Set(skipped)].slice(0, 5)), flags: EPHEMERAL })
+      .catch(() => {});
   },
 };

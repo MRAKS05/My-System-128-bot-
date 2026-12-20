@@ -1,4 +1,4 @@
-const { logMessageDeleteBulk } = require("@helpers/LogUtils");
+const { logMessageDeleteBulk } = require("@helpers/MessageLog");
 
 /**
  * @param {import('@src/structures').BotClient} client

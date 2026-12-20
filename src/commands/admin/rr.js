@@ -6,17 +6,21 @@ const {
 } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const {
-  createPanel,
   getPanelByMessage,
   addPanelRole,
   removePanelRole,
   deletePanel,
   listPanels,
 } = require("@schemas/ReactionRoles");
-const { refreshPanelMessage } = require("@helpers/RolePanels");
+const { refreshPanelMessage, ensurePanelReactions } = require("@helpers/RolePanels");
+const { validateRoleForPanel } = require("@helpers/RolePanelRules");
+const { buildV2Payload } = require("@helpers/Cards");
+const {
+  openCreateEditor,
+  openManageEditor,
+  buildManageSelector,
+} = require("@handlers/rolePanelBuilder");
 
-const MODES = ["REACTION", "BUTTON", "SELECT"];
-const BEHAVIORS = ["TOGGLE", "UNIQUE", "ADD", "REMOVE"];
 const STYLES = ["primary", "secondary", "success", "danger"];
 
 /**
@@ -24,17 +28,18 @@ const STYLES = ["primary", "secondary", "success", "danger"];
  */
 module.exports = {
   name: "rr",
-  description: "manage modern role panels (reactions, buttons, select menus)",
+  description: "manage role panels with the visual builder",
   category: "ADMIN",
   userPermissions: ["ManageGuild"],
   command: {
     enabled: true,
     aliases: ["rolepanel"],
-    usage: "<toggle|create|add|remove|list|delete|help>",
+    usage: "<create|manage|toggle|add|remove|list|delete|help>",
     minArgsCount: 1,
     subcommands: [
+      { trigger: "create", description: "open the visual role-panel builder (slash command)" },
+      { trigger: "manage", description: "edit an existing role panel (slash command)" },
       { trigger: "toggle", description: "enable or disable role panels for this server" },
-      { trigger: "create <#channel> <mode> <behavior> [title | description]", description: "create a role panel message" },
       { trigger: "add <messageId> <role> [label] [emoji] [style]", description: "add a role to a panel" },
       { trigger: "remove <messageId> <role>", description: "remove a role from a panel" },
       { trigger: "list", description: "list all role panels" },
@@ -46,10 +51,9 @@ module.exports = {
     enabled: true,
     ephemeral: true,
     options: [
-      { name: "toggle", description: "enable or disable role panels for this server", type: ApplicationCommandOptionType.Subcommand },
       {
         name: "create",
-        description: "create a role panel message",
+        description: "open the visual role-panel builder",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -57,36 +61,24 @@ module.exports = {
             description: "channel where the panel will be posted",
             type: ApplicationCommandOptionType.Channel,
             channelTypes: [ChannelType.GuildText, ChannelType.GuildAnnouncement],
-            required: true,
-          },
-          {
-            name: "mode",
-            description: "how members claim roles",
-            type: ApplicationCommandOptionType.String,
-            required: true,
-            choices: MODES.map((m) => ({ name: m, value: m })),
-          },
-          {
-            name: "behavior",
-            description: "how roles behave when selected",
-            type: ApplicationCommandOptionType.String,
-            required: true,
-            choices: BEHAVIORS.map((b) => ({ name: b, value: b })),
-          },
-          {
-            name: "title",
-            description: "panel embed title",
-            type: ApplicationCommandOptionType.String,
             required: false,
           },
+        ],
+      },
+      {
+        name: "manage",
+        description: "edit an existing role panel",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
           {
-            name: "description",
-            description: "panel embed description",
+            name: "message_id",
+            description: "the panel message id (omit to pick from a list)",
             type: ApplicationCommandOptionType.String,
             required: false,
           },
         ],
       },
+      { name: "toggle", description: "enable or disable role panels for this server", type: ApplicationCommandOptionType.Subcommand },
       {
         name: "add",
         description: "add a role to a panel",
@@ -121,7 +113,7 @@ module.exports = {
             description: "button style (BUTTON mode)",
             type: ApplicationCommandOptionType.String,
             required: false,
-            choices: STYLES.map((s) => ({ name: s, value: s })),
+            choices: STYLES.map((style) => ({ name: style, value: style })),
           },
         ],
       },
@@ -169,20 +161,15 @@ module.exports = {
 
     if (sub === "toggle") {
       response = await toggleFeature(settings);
-    } else if (sub === "create") {
-      const channel = message.guild.findMatchingChannels(args[1] || "")[0];
-      const mode = (args[2] || "").toUpperCase();
-      const behavior = (args[3] || "").toUpperCase();
-      const rest = args.slice(4).join(" ");
-      const [title, description] = rest.includes("|") ? rest.split("|").map((s) => s.trim()) : [rest.trim(), undefined];
-      response = await createRolePanel(message.guild, settings, channel, mode, behavior, title, description, message);
+    } else if (sub === "create" || sub === "manage") {
+      response = "Use `/rr create` or `/rr manage` to open the visual role-panel builder — prefix commands cannot host the interactive editor.";
     } else if (sub === "add") {
       const panel = await getPanelByMessage(args[1]);
       const role = message.guild.findMatchingRoles(args[2] || "")[0];
       const label = args[3];
       const emoji = args[4];
       const style = args[5];
-      response = await addRoleToPanel(message.guild, settings, panel, role, label, emoji, style, message.client);
+      response = await addRoleToPanel(message.guild, panel, role, label, emoji, style, message.client);
     } else if (sub === "remove") {
       const panel = await getPanelByMessage(args[1]);
       const role = message.guild.findMatchingRoles(args[2] || "")[0];
@@ -194,7 +181,7 @@ module.exports = {
     } else if (sub === "help") {
       response = helpMessage();
     } else {
-      response = "Invalid subcommand. Use `rr <toggle|create|add|remove|list|delete|help>`";
+      response = "Invalid subcommand. Use `rr <create|manage|toggle|add|remove|list|delete|help>`";
     }
 
     await message.safeReply(response);
@@ -209,17 +196,27 @@ module.exports = {
       response = await toggleFeature(settings);
     } else if (sub === "create") {
       const channel = interaction.options.getChannel("channel");
-      const mode = interaction.options.getString("mode");
-      const behavior = interaction.options.getString("behavior");
-      const title = interaction.options.getString("title");
-      const description = interaction.options.getString("description");
-      response = await createRolePanel(interaction.guild, settings, channel, mode, behavior, title, description, interaction);
+      return openCreateEditor(interaction, channel);
+    } else if (sub === "manage") {
+      const messageId = interaction.options.getString("message_id");
+      if (messageId) {
+        const panel = await getPanelByMessage(messageId);
+        if (!panel || panel.guild_id !== interaction.guild.id) {
+          return interaction.followUp("No role panel found with that message ID.");
+        }
+        return openManageEditor(interaction, panel);
+      }
+      const panels = await listPanels(interaction.guild.id);
+      if (panels.length === 0) {
+        return interaction.followUp("No role panels configured yet. Use `/rr create` to build one.");
+      }
+      const card = buildManageSelector(panels, interaction.guild);
+      return interaction.editReply(buildV2Payload([card]));
     } else if (sub === "add") {
       const panel = await getPanelByMessage(interaction.options.getString("message_id"));
       const role = interaction.options.getRole("role");
       response = await addRoleToPanel(
         interaction.guild,
-        settings,
         panel,
         role,
         interaction.options.getString("label"),
@@ -246,7 +243,7 @@ module.exports = {
 };
 
 async function toggleFeature(settings) {
-  const enabled = !Boolean(settings.reaction_roles?.enabled);
+  const enabled = !settings.reaction_roles?.enabled;
   settings.set("reaction_roles.enabled", enabled);
   await settings.save();
   return enabled
@@ -254,85 +251,37 @@ async function toggleFeature(settings) {
     : "`SYSTEM 128 // ROLE PANELS DISABLED` — panels are paused until you enable them again.";
 }
 
-/**
- * Resolve and validate a role for a panel
- * @param {import("discord.js").Guild} guild
- * @param {import("discord.js").Role} role
- */
-function validatePanelRole(guild, role) {
-  if (!role) return "Select a valid role.";
-  if (role.id === guild.id) return "You cannot assign the @everyone role.";
-  if (role.managed) return "I cannot assign roles managed by integrations.";
-  if (!guild.members.me.permissions.has("ManageRoles")) return "I don't have the `ManageRoles` permission.";
-  if (role.position >= guild.members.me.roles.highest.position) {
-    return "That role is above my highest role — move my role higher first.";
+function parseEmoteInput(input, guild) {
+  if (!input || !String(input).trim()) return { emote: "" };
+  const raw = String(input).trim();
+  if (/^\d{15,21}$/.test(raw)) {
+    if (!guild.emojis.cache.has(raw)) return { error: "That custom emoji does not belong to this server." };
+    return { emote: raw };
   }
-  return null;
-}
-
-function parseEmoteInput(input) {
-  if (!input || !String(input).trim()) return null;
-  const parsed = parseEmoji(String(input).trim());
+  const parsed = parseEmoji(raw);
   if (!parsed) return { error: "Invalid emoji." };
-  const emote = parsed.id ? parsed.id : parsed.name;
-  if (!emote) return { error: "Invalid emoji." };
-  return { emote, parsed };
+  if (parsed.id) {
+    if (!guild.emojis.cache.has(parsed.id)) return { error: "That custom emoji does not belong to this server." };
+    return { emote: parsed.id };
+  }
+  if (!parsed.name) return { error: "Invalid emoji." };
+  return { emote: parsed.name };
 }
 
-async function createRolePanel(guild, settings, channel, mode, behavior, title, description, source) {
-  if (!channel || !channel.isTextBased()) return "Mention a valid text channel.";
-  const modeNorm = String(mode || "").toUpperCase();
-  const behaviorNorm = String(behavior || "").toUpperCase();
-  if (!MODES.includes(modeNorm)) return `Invalid mode. Use one of: ${MODES.join(", ")}`;
-  if (!BEHAVIORS.includes(behaviorNorm)) return `Invalid behavior. Use one of: ${BEHAVIORS.join(", ")}`;
-
-  if (!settings.reaction_roles?.enabled) {
-    return "Role panels are disabled. Run `rr toggle` first (or it is off by default).";
-  }
-
-  const me = guild.members.me;
-  const perms = channel.permissionsFor(me);
-  const needed = ["SendMessages", "EmbedLinks"];
-  if (modeNorm === "REACTION") needed.push("AddReactions", "ReadMessageHistory");
-  if (!perms.has(needed)) return `I need these permissions in ${channel.toString()}: ${needed.join(", ")}`;
-
-  let sent;
-  try {
-    const placeholder = new EmbedBuilder()
-      .setColor(EMBED_COLORS.BOT_EMBED)
-      .setDescription("`SYSTEM 128 // INITIALIZING ROLE PANEL...`");
-    sent = await channel.send({ embeds: [placeholder] });
-  } catch {
-    return `Failed to send the panel message in ${channel.toString()}.`;
-  }
-
-  const panel = await createPanel({
-    guildId: guild.id,
-    channelId: channel.id,
-    messageId: sent.id,
-    mode: modeNorm,
-    behavior: behaviorNorm,
-    title: title ? title.slice(0, 256) : `Role Panel`,
-    description: description ? description.slice(0, 4096) : "Choose your roles below.",
-  });
-
-  await refreshPanelMessage(source.client, panel);
-  return `\`SYSTEM 128 // PANEL CREATED\` — ${modeNorm} / ${behaviorNorm}\n> Message ID: \`${sent.id}\` in ${channel.toString()}\n> Add roles with \`rr add ${sent.id} <role> [label] [emoji] [style]\`.`;
-}
-
-async function addRoleToPanel(guild, settings, panel, role, label, emojiInput, style, client) {
-  if (!panel) return "No role panel found with that message ID.";
-  const error = validatePanelRole(guild, role);
+async function addRoleToPanel(guild, panel, role, label, emojiInput, style, client) {
+  if (!panel || panel.guild_id !== guild.id) return "No role panel found with that message ID.";
+  const error = validateRoleForPanel(guild, role);
   if (error) return error;
 
-  const mode = panel.mode || "REACTION";
-  const parsed = parseEmoteInput(emojiInput);
-  if (parsed?.error) return parsed.error;
-  if (mode === "REACTION" && !parsed?.emote) {
-    return "Reaction panels need an emoji. Example: `rr add <messageId> <role> <label> 🎉`";
+  const mode = panel.mode || "SELECT";
+  const roleLimit = mode === "REACTION" ? 20 : 25;
+  if ((panel.roles || []).length >= roleLimit) {
+    return `${mode} panels can contain at most ${roleLimit} roles.`;
   }
-  if (parsed?.emote && /^\d{15,21}$/.test(parsed.emote) && !guild.emojis.cache.has(parsed.emote)) {
-    return "That custom emoji does not belong to this server.";
+  const parsed = parseEmoteInput(emojiInput, guild);
+  if (parsed.error) return parsed.error;
+  if (mode === "REACTION" && !parsed.emote) {
+    return "Reaction panels need an emoji. Example: `rr add <messageId> <role> <label> 🎉`";
   }
 
   let styleNorm;
@@ -342,25 +291,22 @@ async function addRoleToPanel(guild, settings, panel, role, label, emojiInput, s
   }
 
   const entry = {
-    emote: parsed?.emote || "",
+    emote: parsed.emote || "",
     role_id: role.id,
-    label: (label || role.name).slice(0, 80),
+    label: String(label || role.name).slice(0, 80),
     style: styleNorm,
   };
 
   const updated = await addPanelRole(panel.message_id, entry);
   if (!updated) return "Failed to update the panel data.";
 
+  await refreshPanelMessage(client, updated);
   if (mode === "REACTION") {
     const channel =
       guild.channels.cache.get(updated.channel_id) || (await guild.channels.fetch(updated.channel_id).catch(() => null));
-    const message = channel ? await channel.messages.fetch(updated.message_id).catch(() => null) : null;
-    if (message) {
-      await message.react(entry.emote).catch(() => {});
-    }
+    const message = channel?.isTextBased?.() ? await channel.messages.fetch(updated.message_id).catch(() => null) : null;
+    if (message) await ensurePanelReactions(message, updated, guild);
   }
-
-  await refreshPanelMessage(client, updated);
   return `\`SYSTEM 128 // ROLE ADDED\` — ${role.toString()} is now on the panel.`;
 }
 
@@ -379,10 +325,10 @@ async function listRolePanels(guild) {
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.BOT_EMBED)
     .setAuthor({ name: "SYSTEM 128 // ROLE PANELS", iconURL: guild.iconURL() ?? undefined })
-    .setFooter({ text: "Use rr help for usage" });
+    .setFooter({ text: "Use /rr help for usage" });
 
   if (panels.length === 0) {
-    embed.setDescription("No role panels configured. Create one with `rr create`.");
+    embed.setDescription("No role panels configured. Create one with `/rr create`.");
     return { embeds: [embed] };
   }
 
@@ -421,24 +367,24 @@ function helpMessage() {
         .setColor(EMBED_COLORS.BOT_EMBED)
         .setAuthor({ name: "SYSTEM 128 // ROLE PANEL HELP" })
         .setDescription(
-          "Create a role panel message; members claim roles by reacting, clicking buttons, or using a select menu.\n\n" +
-            "**Modes**\n" +
-            "`REACTION` — classic emoji reactions (add emoji when adding roles)\n" +
+          "**Recommended visual builder**\n" +
+            "`/rr create` — open the live role-panel builder (layout, behaviour, roles, look, post)\n" +
+            "`/rr manage` — pick an existing panel and edit it\n\n" +
+            "**Layouts**\n" +
+            "`SELECT` — dropdown role selector (recommended, max 1 for unique panels)\n" +
             "`BUTTON` — clickable role buttons\n" +
-            "`SELECT` — dropdown role selector\n\n" +
-            "**Behaviors**\n" +
-            "`TOGGLE` — select again to add/remove\n" +
-            "`UNIQUE` — only one role from the panel at a time\n" +
+            "`REACTION` — classic emoji reactions (unique emoji per role)\n\n" +
+            "**Behaviours**\n" +
+            "`TOGGLE` — pick any combination\n" +
+            "`UNIQUE` — one role from the panel at a time\n" +
             "`ADD` — only grants roles\n" +
             "`REMOVE` — only removes roles\n\n" +
-            "**Commands**\n" +
-            "`rr toggle` — enable/disable role panels (off by default)\n" +
-            "`rr create <#channel> <mode> <behavior> [title | description]` — create a panel\n" +
-            "`rr add <messageId> <role> [label] [emoji] [style]` — add a role (styles: primary, secondary, success, danger)\n" +
-            "`rr remove <messageId> <role>` — remove a role\n" +
-            "`rr list` — list panels\n" +
-            "`rr delete <messageId>` — delete a panel\n\n" +
-            "Slash equivalents are available with `/rr`."
+            "**Other commands**\n" +
+            "`/rr toggle` — enable/disable role panels\n" +
+            "`/rr list` — list panels\n" +
+            "`/rr delete <messageId>` — delete a panel\n" +
+            "`/rr help` — this help\n\n" +
+            "Legacy CLI compatibility: `rr add <messageId> <role> [label] [emoji] [style]` and `rr remove <messageId> <role>` still work."
         )
         .setFooter({ text: "SYSTEM 128 // Chilling Domain" }),
     ],

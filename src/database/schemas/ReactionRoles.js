@@ -112,8 +112,29 @@ module.exports = {
     for (const key of ["mode", "behavior", "title", "description", "color"]) {
       if (patch[key] !== undefined) update[key] = patch[key];
     }
+    if (patch.roles !== undefined) {
+      update.roles = (Array.isArray(patch.roles) ? patch.roles : []).map((entry) => ({
+        emote: entry.emote || "",
+        role_id: entry.role_id,
+        label: entry.label || undefined,
+        style: entry.style || undefined,
+        description: entry.description || undefined,
+      }));
+    }
     if (Object.keys(update).length === 0) return panelCache.get(messageId) || null;
     const doc = await Model.findOneAndUpdate({ message_id: messageId }, { $set: update }, { new: true }).lean();
+    return doc ? setCaches(doc) : null;
+  },
+
+  setPanelRoles: async (messageId, roles = []) => {
+    const normalized = (Array.isArray(roles) ? roles : []).map((entry) => ({
+      emote: entry.emote || "",
+      role_id: entry.role_id,
+      label: entry.label || undefined,
+      style: entry.style || undefined,
+      description: entry.description || undefined,
+    }));
+    const doc = await Model.findOneAndUpdate({ message_id: messageId }, { $set: { roles: normalized } }, { new: true }).lean();
     return doc ? setCaches(doc) : null;
   },
 

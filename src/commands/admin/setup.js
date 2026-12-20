@@ -2,6 +2,7 @@ const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { parseDuration } = require("@helpers/duration");
 const { getModRoles } = require("@helpers/ModRoles");
+const { getSetup } = require("@schemas/ColorRoleSetup");
 
 const ACTIONS = ["TIMEOUT", "KICK", "BAN"];
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
@@ -177,7 +178,7 @@ module.exports = {
     let response;
 
     if (group === "status") {
-      response = showStatus(message.guild, settings);
+      response = await showStatus(message.guild, settings);
     } else if (group === "modrole") {
       const action = (args[1] || "").toLowerCase();
       if (action === "list") {
@@ -236,7 +237,7 @@ module.exports = {
     let response;
 
     if (sub === "status") {
-      response = showStatus(interaction.guild, settings);
+      response = await showStatus(interaction.guild, settings);
     } else if (sub === "modrole-add") {
       const role = interaction.options.getRole("role");
       response = await modifyModRole(interaction.guild, role, "add", settings);
@@ -276,8 +277,9 @@ module.exports = {
   },
 };
 
-function showStatus(guild, settings) {
+async function showStatus(guild, settings) {
   const modRoles = getModRoles(settings);
+  const colorSetup = await getSetup(guild.id);
   const modRoleText = modRoles.length
     ? modRoles
         .map((id) => {
@@ -304,6 +306,10 @@ function showStatus(guild, settings) {
         .join("\n")
     : "Disabled";
 
+  const colorRolesText = colorSetup
+    ? `Panel ${colorSetup.channel_id ? `<#${colorSetup.channel_id}>` : "not posted"} · ${colorSetup.layout || "SELECT"} · ${(colorSetup.created_role_ids || []).length} bot-created / ${(colorSetup.reused_role_ids || []).length} reused`
+    : "Not configured";
+
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.BOT_EMBED)
     .setAuthor({ name: "SYSTEM 128 // SERVER SETUP", iconURL: guild.iconURL() })
@@ -312,6 +318,7 @@ function showStatus(guild, settings) {
       { name: "Mod Log Channel", value: modlog, inline: true },
       { name: "Max Warnings", value: warnLine, inline: true },
       { name: "Banish Role", value: banishText, inline: true },
+      { name: "Colour Roles", value: colorRolesText.slice(0, 1024) },
       { name: "Warn Escalation", value: escalationText.slice(0, 1024) },
       { name: "Channel Auto-Delete", value: autoDeleteText.slice(0, 1024) }
     )
