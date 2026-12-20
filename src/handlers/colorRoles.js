@@ -31,6 +31,7 @@ const { refreshPanelMessage, ensurePanelReactions } = require("@helpers/RolePane
 const {
   PALETTE,
   hexToInt,
+  buildPaletteEntries,
   buildPalettePlan,
   missingChannelPermissions,
   preflight,
@@ -73,7 +74,13 @@ function wait(ms) {
 
 function buildSetupCard(session, guild, existingSetup) {
   const data = session.data;
-  const { plan, fatal, warnings } = preflight(guild, existingSetup, data.customPalette, data.layout);
+  const { plan, fatal, warnings } = preflight(
+    guild,
+    existingSetup,
+    data.customPalette,
+    data.excludedPalette,
+    data.layout
+  );
   const body = [];
 
   if (existingSetup) {
@@ -137,6 +144,25 @@ function buildSetupCard(session, guild, existingSetup) {
           )
       )
     );
+
+    const currentPalette = buildPaletteEntries(data.customPalette, data.excludedPalette);
+    if (currentPalette.length > 0) {
+      const removeMenu = new StringSelectMenuBuilder()
+        .setCustomId(`cr:removecolor:${session.id}`)
+        .setPlaceholder("Remove a colour from the palette...")
+        .setMinValues(1)
+        .setMaxValues(1);
+      for (const entry of currentPalette.slice(0, 25)) {
+        const option = {
+          label: `${entry.name} (${entry.color})`.slice(0, 100),
+          value: entry.name,
+          description: `Remove ${entry.name} from this palette`.slice(0, 100),
+        };
+        if (entry.emoji) option.emoji = /^\d{15,21}$/.test(entry.emoji) ? { id: entry.emoji } : entry.emoji;
+        removeMenu.addOptions(option);
+      }
+      rows.push(new ActionRowBuilder().addComponents(removeMenu));
+    }
   }
 
   const confirmButton = new ButtonBuilder()
@@ -419,14 +445,14 @@ async function performSetup(interaction, session, guild, existingSetup) {
     return;
   }
 
-  const check = preflight(guild, existingSetup, data.customPalette, layout);
+  const check = preflight(guild, existingSetup, data.customPalette, data.excludedPalette, layout);
   if (check.fatal.length) {
     data.error = check.fatal.join(" ");
     data.notice = null;
     return;
   }
 
-  const plan = buildPalettePlan(guild, existingSetup, data.customPalette);
+  const plan = buildPalettePlan(guild, existingSetup, data.customPalette, data.excludedPalette);
   const newlyCreated = [];
   const roleForPalette = new Map();
   const skipped = [];
@@ -501,10 +527,15 @@ async function performSetup(interaction, session, guild, existingSetup) {
     );
   }
 
-  const createdRoleIds = plan.entries
-    .filter((entry) => ["keep", "create"].includes(entry.status))
-    .map((entry) => roleForPalette.get(entry.palette.name)?.id)
-    .filter(Boolean);
+  const createdRoleIds = Array.from(
+    new Set([
+      ...(existingSetup?.created_role_ids || []),
+      ...plan.entries
+        .filter((entry) => ["keep", "create"].includes(entry.status))
+        .map((entry) => roleForPalette.get(entry.palette.name)?.id)
+        .filter(Boolean),
+    ])
+  );
   const reusedRoleIds = plan.entries
     .filter((entry) => entry.status === "reuse")
     .map((entry) => roleForPalette.get(entry.palette.name)?.id)
@@ -517,6 +548,7 @@ async function performSetup(interaction, session, guild, existingSetup) {
     created_role_ids: createdRoleIds,
     reused_role_ids: reusedRoleIds,
     custom_palette: data.customPalette || [],
+    excluded_palette: data.excludedPalette || [],
   });
 
   data.done = true;
@@ -612,6 +644,22 @@ async function handleInteraction(interaction) {
         const existingSetup = await getSetup(guild.id);
         return updateEditor(interaction, [buildSetupCard(session, guild, existingSetup)]);
       }
+      if (interaction.isStringSelectMenu() && action === "removecolor") {
+        const name = interaction.values[0];
+        const custom = data.customPalette || [];
+        const index = custom.findIndex((item) => String(item.name).toLowerCase() === String(name).toLowerCase());
+        if (index >= 0) {
+          custom.splice(index, 1);
+          data.customPalette = custom;
+          data.notice = `Removed custom colour **${name}** from the palette.`;
+        } else {
+          data.excludedPalette = Array.from(new Set([...(data.excludedPalette || []), name]));
+          data.notice = `Removed **${name}** from the palette.`;
+        }
+        data.error = null;
+        const existingSetup = await getSetup(guild.id);
+        return updateEditor(interaction, [buildSetupCard(session, guild, existingSetup)]);
+      }
       if (interaction.isButton() && action === "addcolor") {
         if (data.done) return;
         return interaction.showModal(buildAddColorModal(session));
@@ -686,6 +734,7 @@ async function openSetup(interaction, channel, layout) {
         color: item.color,
         emoji: item.emoji || "🎨",
       })),
+      excludedPalette: [...(existingSetup?.excluded_palette || [])],
       error: null,
       notice: null,
       done: false,

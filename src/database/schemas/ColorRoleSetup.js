@@ -15,6 +15,7 @@ const Schema = new mongoose.Schema({
       emoji: String,
     },
   ],
+  excluded_palette: { type: [String], default: [] },
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 });

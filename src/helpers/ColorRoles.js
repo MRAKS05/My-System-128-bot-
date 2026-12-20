@@ -30,11 +30,15 @@ function roleHex(role) {
 }
 
 /**
- * Combine the default palette with saved custom colours
+ * Combine the default palette with saved custom colours, minus excluded defaults
  * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
+ * @param {string[]} [excludedPalette]
  */
-function buildPaletteEntries(customPalette = []) {
-  const entries = PALETTE.map((item) => ({ ...item }));
+function buildPaletteEntries(customPalette = [], excludedPalette = []) {
+  const excluded = new Set(
+    (Array.isArray(excludedPalette) ? excludedPalette : []).map((name) => String(name || "").toLowerCase())
+  );
+  const entries = PALETTE.filter((item) => !excluded.has(item.name.toLowerCase())).map((item) => ({ ...item }));
   const seen = new Set(entries.map((item) => item.name.toLowerCase()));
   for (const item of Array.isArray(customPalette) ? customPalette : []) {
     const rawName = String(item?.name || "").trim();
@@ -54,14 +58,15 @@ function buildPaletteEntries(customPalette = []) {
  * @param {import("discord.js").Guild} guild
  * @param {object|null} existingSetup
  * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
+ * @param {string[]} [excludedPalette]
  */
-function buildPalettePlan(guild, existingSetup, customPalette = []) {
+function buildPalettePlan(guild, existingSetup, customPalette = [], excludedPalette = []) {
   const tracked = new Set(existingSetup?.created_role_ids || []);
   const trackedRoles = [...guild.roles.cache.values()].filter((role) => tracked.has(role.id) && role.id !== guild.id);
   const usedTracked = new Set();
   const entries = [];
 
-  for (const item of buildPaletteEntries(customPalette)) {
+  for (const item of buildPaletteEntries(customPalette, excludedPalette)) {
     const name = paletteRoleName(item);
     const color = hexToInt(item.color);
 
@@ -137,10 +142,11 @@ function missingChannelPermissions(guild, channel, layout) {
  * @param {import("discord.js").Guild} guild
  * @param {object|null} existingSetup
  * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
+ * @param {string[]} [excludedPalette]
  * @param {string} [layout]
  */
-function preflight(guild, existingSetup, customPalette = [], layout = null) {
-  const plan = buildPalettePlan(guild, existingSetup, customPalette);
+function preflight(guild, existingSetup, customPalette = [], excludedPalette = [], layout = null) {
+  const plan = buildPalettePlan(guild, existingSetup, customPalette, excludedPalette);
   const fatal = [];
   const warnings = [];
 
@@ -206,12 +212,14 @@ function buildStatusCard(guild, setup) {
   const custom = (setup.custom_palette || [])
     .map((item) => `${item.emoji || "🎨"} **${item.name}** \`${item.color}\``)
     .join(" · ");
+  const excluded = (setup.excluded_palette || []).join(", ");
   const body = [
     `**Layout:** ${setup.layout || "SELECT"}`,
     panelLink
       ? `**Panel:** ${channel ? channel.toString() : `<#${setup.channel_id}>`} — [open panel](${panelLink})`
       : "**Panel:** not posted / removed",
     ...(custom ? [`**Custom colours:** ${custom.slice(0, 800)}`] : []),
+    ...(excluded ? [`**Removed default colours:** ${excluded.slice(0, 300)}`] : []),
     `**Managed (bot-created) roles (${managed.length}):**\n${managed.length ? managed.join("\n") : "None"}`,
     `**Reused roles (${reused.length}):**\n${reused.length ? reused.join("\n") : "None"}`,
     `**Missing roles (${missing.length}):**\n${missing.length ? missing.join("\n") : "None"}`,
