@@ -68,6 +68,12 @@ async function removeOtherReactions(message, panel, keepRoleId, userId) {
   }
 }
 
+async function removeExtraneousUserReaction(message, reaction, userId) {
+  const me = message.guild?.members?.me;
+  if (!me?.permissions.has("ManageMessages")) return;
+  await reaction.users.remove(userId).catch(() => {});
+}
+
 async function addRole(member, role) {
   if (member.roles.cache.has(role.id)) return false;
   await member.roles.add(role, "Role panel").catch(() => {});
@@ -111,9 +117,12 @@ module.exports = {
 
     const panel = await getPanelForMessage(message);
     if (!panel) return;
-    if (!(await isFeatureEnabled(message.guild, panel))) return;
     const entry = findEntryForReaction(panel, reaction);
-    if (!entry) return;
+    if (!entry) {
+      await removeExtraneousUserReaction(message, reaction, user.id);
+      return;
+    }
+    if (!(await isFeatureEnabled(message.guild, panel))) return;
 
     const member = await message.guild.members.fetch(user.id).catch(() => null);
     if (!member) return;

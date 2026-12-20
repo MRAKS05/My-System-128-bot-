@@ -281,6 +281,13 @@ async function ensurePanelReactions(message, panel, guild) {
     if (already) continue;
     await message.react(emoji).catch(() => {});
   }
+
+  const me = message.guild?.members?.me;
+  if (!me?.permissions.has("ManageMessages")) return;
+  for (const reaction of message.reactions.cache.values()) {
+    const allowed = entries.some((entry) => reactionMatchesEntry(reaction, entry));
+    if (!allowed) await reaction.remove().catch(() => {});
+  }
 }
 
 /**

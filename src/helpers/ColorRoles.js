@@ -131,7 +131,7 @@ function missingChannelPermissions(guild, channel, layout) {
   const me = guild.members.me;
   if (!me) return ["ViewChannel", "SendMessages"];
   const needed = ["ViewChannel", "SendMessages", "EmbedLinks"];
-  if (layout === "REACTION") needed.push("AddReactions", "ReadMessageHistory");
+  if (layout === "REACTION") needed.push("AddReactions", "ReadMessageHistory", "ManageMessages");
   const perms = channel?.permissionsFor?.(me);
   if (!perms) return needed;
   return needed.filter((perm) => !perms.has(perm));

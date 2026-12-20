@@ -665,7 +665,7 @@ async function saveDraft(interaction, session, guild) {
     return;
   }
   const needed = ["ViewChannel", "SendMessages", "EmbedLinks"];
-  if (data.layout === "REACTION") needed.push("AddReactions", "ReadMessageHistory");
+  if (data.layout === "REACTION") needed.push("AddReactions", "ReadMessageHistory", "ManageMessages");
   const perms = channel.permissionsFor(me);
   if (!perms || !perms.has(needed)) {
     data.error = `I need these permissions in ${channel.toString()}: ${needed.join(", ")}.`;

@@ -711,7 +711,7 @@ async function sendEmbed(session, guild, client) {
   const perms = me ? channel.permissionsFor(me) : null;
   const needed = ["ViewChannel", "SendMessages"];
   if ((data.roles || []).length > 0 && data.roleLayout === "REACTION") {
-    needed.push("AddReactions", "ReadMessageHistory");
+    needed.push("AddReactions", "ReadMessageHistory", "ManageMessages");
   }
   if (!perms || !perms.has(needed)) {
     data.error = `I need these permissions in ${channel.toString()}: ${needed.join(", ")}.`;
