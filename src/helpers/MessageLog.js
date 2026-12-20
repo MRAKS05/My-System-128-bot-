@@ -81,14 +81,58 @@ function attachmentList(attachments) {
   return [];
 }
 
+/**
+ * Discord GIF-picker GIFs are embeds, not attachments — surface them as external media metadata
+ * @param {import("discord.js").Message|import("discord.js").PartialMessage} message
+ */
+function gifEmbedAttachments(message) {
+  const embeds = Array.isArray(message?.embeds) ? message.embeds : [];
+  const list = [];
+  const seen = new Set();
+  for (const embed of embeds) {
+    if (!embed) continue;
+    const provider = String(embed.provider?.name || "").toLowerCase();
+    const pageUrl = embed.url || "";
+    const mediaUrl = embed.video?.url || embed.image?.url || "";
+    const link = mediaUrl || pageUrl;
+    if (!link) continue;
+    const isGif =
+      embed.type === "gifv" ||
+      provider.includes("tenor") ||
+      provider.includes("giphy") ||
+      provider.includes("klipy") ||
+      /\.gif(\?|$)/i.test(pageUrl) ||
+      /\.gif(\?|$)/i.test(mediaUrl);
+    if (!isGif || seen.has(link)) continue;
+    seen.add(link);
+    list.push({
+      id: `gif:${link.slice(-24)}`,
+      name: embed.title || "GIF",
+      size: null,
+      contentType: "image/gif",
+      url: link,
+      external: true,
+    });
+  }
+  return list;
+}
+
+function collectAttachments(message) {
+  const attachments = attachmentList(message?.attachments);
+  const existingUrls = new Set(attachments.map((attachment) => attachment.url));
+  const gifs = gifEmbedAttachments(message).filter((gif) => !existingUrls.has(gif.url));
+  return [...attachments, ...gifs];
+}
+
 function escapeMarkdown(text) {
   return String(text || "attachment").replace(/([[\]()])/g, "\\$1");
 }
 
 function formatAttachmentLine(attachment) {
   const name = escapeMarkdown(attachment.name || "attachment");
-  const size = humanSize(attachment.size);
   const type = attachment.contentType || "unknown type";
+  if (attachment.external) return `• [${name}](${attachment.url}) — linked GIF · ${type}`;
+  const size = humanSize(attachment.size);
   return `• [${name}](${attachment.url}) — ${size} · ${type}`;
 }
 
@@ -99,19 +143,25 @@ function formatAttachments(attachments, limit = 10) {
 }
 
 function formatAttachmentsCompact(attachments, limit = 3) {
-  const list = attachmentList(attachments).slice(0, limit);
+  const all = attachmentList(attachments);
+  const list = all.slice(0, limit);
   if (!list.length) return "no attachments";
   const parts = list.map((attachment) => {
     const name = escapeMarkdown(attachment.name || "attachment");
+    if (attachment.external) return `[${name}](${attachment.url}) (GIF, ${attachment.contentType || "image/gif"})`;
     return `[${name}](${attachment.url}) (${humanSize(attachment.size)}, ${attachment.contentType || "unknown type"})`;
   });
-  const extra = attachmentList(attachments).length - list.length;
+  const extra = all.length - list.length;
   return `${parts.join(", ")}${extra > 0 ? ` (+${extra} more)` : ""}`;
 }
 
 function attachmentSignature(attachments) {
   return attachmentList(attachments)
-    .map((attachment) => `${attachment.id}:${attachment.size}:${attachment.name || ""}`)
+    .map((attachment) =>
+      attachment.external
+        ? `external:${attachment.url}`
+        : `${attachment.id}:${attachment.size}:${attachment.name || ""}`
+    )
     .sort()
     .join("|");
 }
@@ -156,9 +206,9 @@ async function logMessageDelete(message) {
   if (isIgnoredSource(settings, config.channelId, channelId)) return;
 
   const uncached = Boolean(message.partial) || !message.author;
-  const attachments = message.attachments;
+  const attachments = collectAttachments(message);
   const hasText = Boolean(String(message.content || "").trim());
-  const hasAttachments = attachmentList(attachments).length > 0;
+  const hasAttachments = attachments.length > 0;
   const mode = config.mode;
   const body = [metaBlock(message, { uncached })];
 
@@ -209,13 +259,13 @@ async function logMessageUpdate(oldMessage, newMessage) {
   const oldAvailable = Boolean(oldMessage) && !oldMessage.partial && Boolean(oldMessage.author);
   const beforeText = oldAvailable ? String(oldMessage.content || "") : null;
   const afterText = String(message.content || "");
-  const beforeAttachments = oldAvailable ? oldMessage.attachments : null;
-  const afterAttachments = message.attachments;
+  const beforeAttachments = oldAvailable ? collectAttachments(oldMessage) : null;
+  const afterAttachments = collectAttachments(message);
 
   const textChanged = oldAvailable ? beforeText !== afterText : Boolean(afterText.trim());
   const attachmentsChanged = oldAvailable
     ? attachmentSignature(beforeAttachments) !== attachmentSignature(afterAttachments)
-    : attachmentList(afterAttachments).length > 0;
+    : afterAttachments.length > 0;
 
   const mode = config.mode;
   const body = [metaBlock(message)];
@@ -298,9 +348,9 @@ async function logMessageDeleteBulk(messages, channel) {
   for (const message of all) {
     const uncached = Boolean(message.partial) || !message.author;
     const text = String(message.content || "").trim();
-    const attachments = message.attachments;
+    const attachments = collectAttachments(message);
     const hasText = Boolean(text);
-    const hasAttachments = attachmentList(attachments).length > 0;
+    const hasAttachments = attachments.length > 0;
 
     if (uncached) {
       if (mode === "ATTACHMENTS") continue;

@@ -77,7 +77,8 @@ function getOwnedSession(interaction, id, type) {
   if (!session || (type && session.type !== type)) {
     return { session: null, error: "This editor has expired or no longer exists. Open it again." };
   }
-  if (session.guildId !== interaction.guildId || session.userId !== interaction.userId) {
+  const userId = interaction.user?.id;
+  if (session.guildId !== interaction.guildId || session.userId !== userId) {
     return { session: null, error: "This editor belongs to someone else." };
   }
   if (session.type === "rpb" && session.guildId !== interaction.guildId) {

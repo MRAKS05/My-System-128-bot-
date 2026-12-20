@@ -30,17 +30,38 @@ function roleHex(role) {
 }
 
 /**
+ * Combine the default palette with saved custom colours
+ * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
+ */
+function buildPaletteEntries(customPalette = []) {
+  const entries = PALETTE.map((item) => ({ ...item }));
+  const seen = new Set(entries.map((item) => item.name.toLowerCase()));
+  for (const item of Array.isArray(customPalette) ? customPalette : []) {
+    const rawName = String(item?.name || "").trim();
+    const name = rawName.slice(0, 24);
+    const color = String(item?.color || "").trim().toUpperCase();
+    if (!name || !/^#[0-9a-f]{6}$/i.test(color)) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ name, color, emoji: String(item?.emoji || "🎨").slice(0, 64) });
+  }
+  return entries;
+}
+
+/**
  * Build a plan for each palette role: keep tracked, reuse exact existing, create, or conflict
  * @param {import("discord.js").Guild} guild
  * @param {object|null} existingSetup
+ * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
  */
-function buildPalettePlan(guild, existingSetup) {
+function buildPalettePlan(guild, existingSetup, customPalette = []) {
   const tracked = new Set(existingSetup?.created_role_ids || []);
   const trackedRoles = [...guild.roles.cache.values()].filter((role) => tracked.has(role.id) && role.id !== guild.id);
   const usedTracked = new Set();
   const entries = [];
 
-  for (const item of PALETTE) {
+  for (const item of buildPaletteEntries(customPalette)) {
     const name = paletteRoleName(item);
     const color = hexToInt(item.color);
 
@@ -115,14 +136,25 @@ function missingChannelPermissions(guild, channel, layout) {
  * Preflight checks for a colour role setup
  * @param {import("discord.js").Guild} guild
  * @param {object|null} existingSetup
+ * @param {Array<{name:string,color:string,emoji?:string}>} [customPalette]
+ * @param {string} [layout]
  */
-function preflight(guild, existingSetup) {
-  const plan = buildPalettePlan(guild, existingSetup);
+function preflight(guild, existingSetup, customPalette = [], layout = null) {
+  const plan = buildPalettePlan(guild, existingSetup, customPalette);
   const fatal = [];
   const warnings = [];
 
   const manage = canManageRoles(guild);
   if (!manage.ok) fatal.push(manage.error);
+
+  const usableCount = plan.entries.filter((entry) => entry.status !== "conflict").length;
+  if (usableCount === 0) fatal.push("No usable palette colours are available — resolve palette conflicts first.");
+  if (layout) {
+    const maxRoles = layout === "REACTION" ? 20 : 25;
+    if (usableCount > maxRoles) {
+      fatal.push(`${layout} panels support at most ${maxRoles} roles, but the palette has ${usableCount} usable colours.`);
+    }
+  }
 
   const existingCount = guild.roles.cache.size;
   const availableSlots = Math.max(0, MAX_GUILD_ROLES - existingCount);
@@ -171,11 +203,15 @@ function buildStatusCard(guild, setup) {
     else missing.push(`• \`${id}\` (reused role missing)`);
   }
 
+  const custom = (setup.custom_palette || [])
+    .map((item) => `${item.emoji || "🎨"} **${item.name}** \`${item.color}\``)
+    .join(" · ");
   const body = [
     `**Layout:** ${setup.layout || "SELECT"}`,
     panelLink
       ? `**Panel:** ${channel ? channel.toString() : `<#${setup.channel_id}>`} — [open panel](${panelLink})`
       : "**Panel:** not posted / removed",
+    ...(custom ? [`**Custom colours:** ${custom.slice(0, 800)}`] : []),
     `**Managed (bot-created) roles (${managed.length}):**\n${managed.length ? managed.join("\n") : "None"}`,
     `**Reused roles (${reused.length}):**\n${reused.length ? reused.join("\n") : "None"}`,
     `**Missing roles (${missing.length}):**\n${missing.length ? missing.join("\n") : "None"}`,
@@ -195,6 +231,7 @@ module.exports = {
   MAX_GUILD_ROLES,
   paletteRoleName,
   hexToInt,
+  buildPaletteEntries,
   buildPalettePlan,
   missingChannelPermissions,
   preflight,

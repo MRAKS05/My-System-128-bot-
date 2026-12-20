@@ -4,7 +4,11 @@ const {
   ButtonStyle,
   ChannelSelectMenuBuilder,
   ChannelType,
+  ModalBuilder,
   StringSelectMenuBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  parseEmoji,
 } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const {
@@ -44,6 +48,12 @@ function layoutLabel(layout) {
   return LAYOUT_OPTIONS.find((option) => option.value === layout)?.label || layout;
 }
 
+function paletteEmojiText(guild, emoji) {
+  if (!emoji) return "🎨";
+  if (/^\d{15,21}$/.test(emoji)) return guild.emojis.cache.get(emoji)?.toString() || "🎨";
+  return emoji;
+}
+
 function statusLabel(status) {
   switch (status) {
     case "keep":
@@ -63,7 +73,7 @@ function wait(ms) {
 
 function buildSetupCard(session, guild, existingSetup) {
   const data = session.data;
-  const { plan, fatal, warnings } = preflight(guild, existingSetup);
+  const { plan, fatal, warnings } = preflight(guild, existingSetup, data.customPalette, data.layout);
   const body = [];
 
   if (existingSetup) {
@@ -81,7 +91,8 @@ function buildSetupCard(session, guild, existingSetup) {
   const paletteLines = plan.entries.map((entry) => {
     const roleText = entry.role ? ` (${entry.role.toString()})` : "";
     const reasonText = entry.reason ? ` — ${entry.reason}` : "";
-    return `• ${entry.palette.emoji} **${entry.name}** \`${entry.palette.color}\` — ${statusLabel(entry.status)}${roleText}${reasonText}`;
+    const emojiText = paletteEmojiText(guild, entry.palette.emoji);
+    return `• ${emojiText} **${entry.name}** \`${entry.palette.color}\` — ${statusLabel(entry.status)}${roleText}${reasonText}`;
   });
   body.push(`**Palette preview:**\n${paletteLines.join("\n")}`);
 
@@ -137,7 +148,20 @@ function buildSetupCard(session, guild, existingSetup) {
     .setCustomId(`cr:cancel:${session.id}`)
     .setLabel(data.done ? "Close" : "Cancel")
     .setStyle(ButtonStyle.Secondary);
-  rows.push(new ActionRowBuilder().addComponents(confirmButton, cancelButton));
+  if (data.done) {
+    rows.push(new ActionRowBuilder().addComponents(cancelButton));
+  } else {
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        confirmButton,
+        new ButtonBuilder()
+          .setCustomId(`cr:addcolor:${session.id}`)
+          .setLabel("Add colour")
+          .setStyle(ButtonStyle.Secondary),
+        cancelButton
+      )
+    );
+  }
 
   return accentCard({
     accent: EMBED_COLORS.BOT_EMBED,
@@ -147,6 +171,105 @@ function buildSetupCard(session, guild, existingSetup) {
     rows,
     footer: "SYSTEM 128 // colour roles setup",
   });
+}
+
+function buildAddColorModal(session) {
+  return new ModalBuilder()
+    .setCustomId(`cr:addcolormodal:${session.id}`)
+    .setTitle("Add custom colour")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("name")
+          .setLabel("Colour name (e.g. Cyan)")
+          .setStyle(TextInputStyle.Short)
+          .setMaxLength(24)
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("color")
+          .setLabel("Hex colour (e.g. #00FFFF)")
+          .setStyle(TextInputStyle.Short)
+          .setMaxLength(7)
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("emoji")
+          .setLabel("Emoji (optional, default 🎨)")
+          .setStyle(TextInputStyle.Short)
+          .setMaxLength(100)
+          .setRequired(false)
+      )
+    );
+}
+
+function applyAddColorModal(interaction, session, guild) {
+  const data = session.data;
+  const rawName = interaction.fields
+    .getTextInputValue("name")
+    .trim()
+    .replace(/^color\s*·\s*/i, "");
+  const name = rawName.slice(0, 24);
+  if (!name) {
+    data.error = "Colour name is required.";
+    data.notice = null;
+    return;
+  }
+  const existingNames = new Set([
+    ...PALETTE.map((item) => item.name.toLowerCase()),
+    ...(data.customPalette || []).map((item) => item.name.toLowerCase()),
+  ]);
+  if (existingNames.has(name.toLowerCase())) {
+    data.error = `A palette colour named **${name}** already exists.`;
+    data.notice = null;
+    return;
+  }
+  const color = interaction.fields.getTextInputValue("color").trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) {
+    data.error = "Hex colour must look like `#00FFFF`.";
+    data.notice = null;
+    return;
+  }
+  const emojiInput = interaction.fields.getTextInputValue("emoji").trim();
+  let emoji = "🎨";
+  if (emojiInput) {
+    if (/^\d{15,21}$/.test(emojiInput)) {
+      if (!guild.emojis.cache.has(emojiInput)) {
+        data.error = "That custom emoji does not belong to this server.";
+        data.notice = null;
+        return;
+      }
+      emoji = emojiInput;
+    } else {
+      const parsed = parseEmoji(emojiInput);
+      if (!parsed || (!parsed.id && !parsed.name)) {
+        data.error = "Invalid emoji.";
+        data.notice = null;
+        return;
+      }
+      if (parsed.id) {
+        if (!guild.emojis.cache.has(parsed.id)) {
+          data.error = "That custom emoji does not belong to this server.";
+          data.notice = null;
+          return;
+        }
+        emoji = parsed.id;
+      } else {
+        emoji = parsed.name;
+      }
+    }
+  }
+  if (!data.customPalette) data.customPalette = [];
+  data.customPalette.push({ name, color: color.toUpperCase(), emoji });
+  clearSetupMessages(data);
+  data.notice = `Added custom colour **${name}** (${color.toUpperCase()}).`;
+}
+
+function clearSetupMessages(data) {
+  data.error = null;
+  data.notice = null;
 }
 
 function buildRemoveCard(session, guild, setup) {
@@ -296,14 +419,14 @@ async function performSetup(interaction, session, guild, existingSetup) {
     return;
   }
 
-  const check = preflight(guild, existingSetup);
+  const check = preflight(guild, existingSetup, data.customPalette, layout);
   if (check.fatal.length) {
     data.error = check.fatal.join(" ");
     data.notice = null;
     return;
   }
 
-  const plan = buildPalettePlan(guild, existingSetup);
+  const plan = buildPalettePlan(guild, existingSetup, data.customPalette);
   const newlyCreated = [];
   const roleForPalette = new Map();
   const skipped = [];
@@ -339,7 +462,8 @@ async function performSetup(interaction, session, guild, existingSetup) {
   }
 
   const entries = [];
-  for (const item of PALETTE) {
+  for (const planEntry of plan.entries) {
+    const item = planEntry.palette;
     const role = roleForPalette.get(item.name);
     if (!role) continue;
     entries.push({
@@ -392,6 +516,7 @@ async function performSetup(interaction, session, guild, existingSetup) {
     layout,
     created_role_ids: createdRoleIds,
     reused_role_ids: reusedRoleIds,
+    custom_palette: data.customPalette || [],
   });
 
   data.done = true;
@@ -487,6 +612,15 @@ async function handleInteraction(interaction) {
         const existingSetup = await getSetup(guild.id);
         return updateEditor(interaction, [buildSetupCard(session, guild, existingSetup)]);
       }
+      if (interaction.isButton() && action === "addcolor") {
+        if (data.done) return;
+        return interaction.showModal(buildAddColorModal(session));
+      }
+      if (interaction.isModalSubmit() && action === "addcolormodal") {
+        applyAddColorModal(interaction, session, guild);
+        const existingSetup = await getSetup(guild.id);
+        return updateEditor(interaction, [buildSetupCard(session, guild, existingSetup)]);
+      }
       if (interaction.isButton() && action === "confirm") {
         await interaction.deferUpdate().catch(() => {});
         const existingSetup = await getSetup(guild.id);
@@ -547,6 +681,11 @@ async function openSetup(interaction, channel, layout) {
     data: {
       channelId: channel?.id || existingSetup?.channel_id || null,
       layout: selectedLayout,
+      customPalette: (existingSetup?.custom_palette || []).map((item) => ({
+        name: item.name,
+        color: item.color,
+        emoji: item.emoji || "🎨",
+      })),
       error: null,
       notice: null,
       done: false,

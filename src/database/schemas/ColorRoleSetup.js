@@ -7,6 +7,14 @@ const Schema = new mongoose.Schema({
   layout: { type: String, enum: ["SELECT", "BUTTON", "REACTION"], default: "SELECT" },
   created_role_ids: { type: [String], default: [] },
   reused_role_ids: { type: [String], default: [] },
+  custom_palette: [
+    {
+      _id: false,
+      name: String,
+      color: String,
+      emoji: String,
+    },
+  ],
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 });
