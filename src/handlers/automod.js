@@ -8,6 +8,7 @@ const { sendLog } = require("@helpers/LogUtils");
 const { hasModRole } = require("@helpers/ModRoles");
 const ThreatLists = require("@helpers/ThreatLists");
 const { splitCommaList, normalizeDomain } = require("@helpers/AutomodParsing");
+const { findBadWordMatch } = require("@helpers/AutomodBadwords");
 const { getForumConfig, isForumStarter, hasPostMedia } = require("@helpers/ForumPosts");
 const { markBotDeleted, consumeBotDeleted } = require("@helpers/BotDeleted");
 
@@ -40,8 +41,6 @@ setInterval(
   },
   10 * 60 * 1000
 );
-
-const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Check if the message needs to be moderated and has required permissions
@@ -171,11 +170,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
 
   // Bad words
   if (ruleOn("badwords", automod.badwords?.length) && automod.badwords?.length && content) {
-    const text = content.toLowerCase();
-    const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
-    const hit = words
-      .filter(Boolean)
-      .find((word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}([^\\p{L}\\p{N}]|$)`, "iu").test(text));
+    const hit = findBadWordMatch(content, splitCommaList(automod.badwords));
 
     if (hit) {
       fields.push({ name: "Bad Word", value: `\`${hit}\``, inline: true });
@@ -329,11 +324,7 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
 
     if (ruleOn("badwords", automod.badwords?.length) && automod.badwords?.length && title) {
-      const text = title.toLowerCase();
-      const words = [...new Set(splitCommaList(automod.badwords).map((word) => word.toLowerCase()))];
-      const hit = words
-        .filter(Boolean)
-        .find((word) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(word)}([^\\p{L}\\p{N}]|$)`, "iu").test(text));
+      const hit = findBadWordMatch(title, splitCommaList(automod.badwords));
       if (hit) {
         fields.push({ name: "Bad Word (Title)", value: `\`${hit}\``, inline: true });
         shouldDelete = true;
