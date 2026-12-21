@@ -9,6 +9,7 @@ const { getForumConfig, isForumStarter } = require("@helpers/ForumPosts");
 
 const afkNoticeCooldown = new Map();
 const AFK_NOTICE_MS = 60 * 1000;
+const AFK_MESSAGE_TTL_SECONDS = 60;
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -83,7 +84,7 @@ async function handleAfk(message) {
       lines.push("> PINGS WHILE AWAY: **0**");
     }
 
-    await message.channel.safeSend(lines.join("\n"));
+    await message.channel.safeSend(lines.join("\n"), AFK_MESSAGE_TTL_SECONDS);
   }
 
   if (!message.mentions.members) return;
@@ -108,6 +109,6 @@ async function handleAfk(message) {
   }
 
   if (notices.length > 0) {
-    await message.channel.safeSend(`\`SYSTEM 128 // AFK REGISTRY\`\n${notices.join("\n")}`);
+    await message.channel.safeSend(`\`SYSTEM 128 // AFK REGISTRY\`\n${notices.join("\n")}`, AFK_MESSAGE_TTL_SECONDS);
   }
 }
