@@ -9,7 +9,7 @@ const { getForumConfig, isForumStarter } = require("@helpers/ForumPosts");
 
 const afkNoticeCooldown = new Map();
 const AFK_NOTICE_MS = 60 * 1000;
-const AFK_MESSAGE_TTL_SECONDS = 60;
+const AFK_MESSAGE_TTL_SECONDS = 15;
 
 /**
  * @param {import('@src/structures').BotClient} client
