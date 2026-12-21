@@ -3,6 +3,7 @@ const ResponseUI = require("@helpers/ResponseUI");
 
 const MESSAGE_LINK = /^https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/i;
 const SNOWFLAKE = /^\d{17,20}$/;
+const REPLY_DELETE_SECONDS = 15;
 
 /**
  * @type {import("@structures/Command")}
@@ -39,7 +40,7 @@ module.exports = {
       input: args[0],
     });
     const response = await removeMessage(target, message.author.tag);
-    await message.safeReply(response);
+    await message.safeReply(response, REPLY_DELETE_SECONDS);
   },
 
   async interactionRun(interaction) {
@@ -50,9 +51,17 @@ module.exports = {
       input: interaction.options.getString("message"),
     });
     const response = await removeMessage(target, interaction.user.tag);
-    await interaction.followUp(response);
+    const reply = await interaction.followUp(response);
+    scheduleDelete(reply);
   },
 };
+
+function scheduleDelete(reply) {
+  if (!reply) return;
+  setTimeout(() => {
+    if (reply.deletable) reply.delete().catch(() => {});
+  }, REPLY_DELETE_SECONDS * 1000);
+}
 
 /**
  * Work out which channel and message the command should target
