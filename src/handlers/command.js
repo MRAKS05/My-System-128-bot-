@@ -13,10 +13,8 @@ const cooldownCache = new Map();
  * @param {import("discord.js").Guild} guild
  * @param {import("@structures/Command")} cmd
  */
-const MOD_ROLE_BLOCKED_PERMS = ["Administrator", "ManageGuild", "ManageRoles"];
 const isModerationRoleBypass = async (member, guild, cmd) => {
   if (cmd.category !== "MODERATION") return false;
-  if ((cmd.userPermissions || []).some((perm) => MOD_ROLE_BLOCKED_PERMS.includes(perm))) return false;
   return canUseModerationCommand(member, guild);
 };
 
