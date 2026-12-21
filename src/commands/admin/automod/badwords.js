@@ -79,8 +79,10 @@ module.exports = {
 async function run(sub, value, settings) {
   const stored = Array.isArray(settings.automod.badwords) ? settings.automod.badwords : [];
   const words = [...new Set(splitCommaList(stored).map((word) => word.toLowerCase()))];
+  // Always attach the working array to the document, otherwise add/remove push
+  // into a detached copy and settings.save() persists nothing.
+  settings.automod.badwords = words;
   if (words.join("\n") !== stored.join("\n")) {
-    settings.automod.badwords = words;
     await settings.save();
   }
 
@@ -114,6 +116,7 @@ async function run(sub, value, settings) {
       }
     }
     if (!added.length) return `${already.map((word) => `\`${word}\``).join(", ")} already filtered.`;
+    settings.automod.badwords = words;
     await settings.save();
     const lines = [`\`SYSTEM 128 // FILTER UPDATED\` — blocked: ${added.map((w) => `\`${w}\``).join(", ")}`];
     if (already.length) lines.push(`Already filtered: ${already.map((w) => `\`${w}\``).join(", ")}`);
@@ -131,6 +134,7 @@ async function run(sub, value, settings) {
     }
   }
   if (!removed.length) return `${missing.map((word) => `\`${word}\``).join(", ")} not filtered.`;
+  settings.automod.badwords = words;
   await settings.save();
   const lines = [`\`SYSTEM 128 // FILTER UPDATED\` — unblocked: ${removed.map((w) => `\`${w}\``).join(", ")}`];
   if (missing.length) lines.push(`Not filtered: ${missing.map((w) => `\`${w}\``).join(", ")}`);
