@@ -52,7 +52,7 @@ module.exports = {
  */
 async function applyLockdown(guild, by, enable, settings) {
   if (enable) {
-    const changed = await lockdownGuild(guild, { channelIds: settings.lockdown_channels, by });
+    const changed = await lockdownGuild(guild, { channelIds: settings.lockdown_channels, by, settings });
     if (!changed) return "`SYSTEM 128 // LOCKDOWN` — no channels required locking.";
     return getModResponseEmbed("lockdown", {
       target: String(changed),
@@ -62,7 +62,7 @@ async function applyLockdown(guild, by, enable, settings) {
     });
   }
 
-  const changed = await liftLockdown(guild, settings.lockdown_channels, by);
+  const changed = await liftLockdown(guild, settings.lockdown_channels, by, settings);
   if (!changed) return "`SYSTEM 128 // LOCKDOWN LIFTED` — no locked channels found.";
   return getModResponseEmbed("unlock", {
     target: String(changed),

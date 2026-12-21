@@ -108,6 +108,16 @@ const Schema = new mongoose.Schema({
     },
   ],
   lockdown_channels: { type: [String], default: [] },
+  lockdown: {
+    active: { type: Boolean, default: false },
+    snapshots: [
+      {
+        _id: false,
+        channel_id: String,
+        previous: { type: String, enum: ["allow", "deny", "inherit"], default: "inherit" },
+      },
+    ],
+  },
   invite: {
     tracking: Boolean,
     ranks: [

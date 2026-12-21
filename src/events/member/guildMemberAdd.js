@@ -68,7 +68,7 @@ module.exports = async (client, member) => {
       lastRaidAlert.set(guild.id, now);
       joinTracker.set(guild.id, []);
 
-      const changed = await lockdownGuild(guild, { by: "AutoMod anti-raid" });
+      const changed = await lockdownGuild(guild, { by: "AutoMod anti-raid", settings });
 
       if (settings.modlog_channel) {
         const embed = new EmbedBuilder()
