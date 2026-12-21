@@ -131,7 +131,7 @@ function buildPattern(word, flexible) {
       continue;
     }
     if (body) {
-      if (gap > 0) body += flexible ? "[^\\p{L}\\p{N}]{1,3}" : "\\s{1,2}";
+      if (gap > 0) body += flexible ? "[^\\p{L}\\p{N}]{0,3}" : "\\s{1,2}";
       else if (flexible) body += "[^\\p{L}\\p{N}]{0,3}";
     }
     body += escapeRegex(ch);
