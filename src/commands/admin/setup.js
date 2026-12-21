@@ -1,10 +1,16 @@
-const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
+const { ApplicationCommandOptionType, EmbedBuilder, ChannelType } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { parseDuration } = require("@helpers/duration");
 const { getModRoles } = require("@helpers/ModRoles");
 const { getSetup } = require("@schemas/ColorRoleSetup");
 
 const ACTIONS = ["TIMEOUT", "KICK", "BAN"];
+const LOCKABLE_CHANNEL_TYPES = [
+  ChannelType.GuildText,
+  ChannelType.GuildAnnouncement,
+  ChannelType.GuildForum,
+  ChannelType.GuildMedia,
+].filter(Boolean);
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
@@ -18,7 +24,7 @@ module.exports = {
   command: {
     enabled: true,
     minArgsCount: 0,
-    usage: "<status|modrole|warn|punishment>",
+    usage: "<status|modrole|warn|punishment|banish|immunity>",
     subcommands: [
       { trigger: "status", description: "show the current moderation setup" },
       { trigger: "modrole add|remove <role>", description: "manage roles that can use moderation commands" },
@@ -33,6 +39,10 @@ module.exports = {
       { trigger: "punishment list", description: "list warning escalation punishments" },
       { trigger: "punishment clear", description: "clear custom warning escalation punishments" },
       { trigger: "banish <role|off>", description: "set the role assigned to banished members" },
+      { trigger: "immunity role add|remove <role>", description: "manage roles immune to lockdown" },
+      { trigger: "immunity role list", description: "list lockdown-immune roles" },
+      { trigger: "immunity channel add|remove <channel>", description: "manage channels immune to lockdown" },
+      { trigger: "immunity channel list", description: "list lockdown-immune channels" },
     ],
   },
   slashCommand: {
@@ -169,6 +179,70 @@ module.exports = {
         description: "disable the banish role requirement",
         type: ApplicationCommandOptionType.Subcommand,
       },
+      {
+        name: "immunity-role-add",
+        description: "make a role immune to lockdown",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "role",
+            description: "the role to make immune to lockdown",
+            type: ApplicationCommandOptionType.Role,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "immunity-role-remove",
+        description: "remove a role from lockdown immunity",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "role",
+            description: "the role to remove from lockdown immunity",
+            type: ApplicationCommandOptionType.Role,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "immunity-role-list",
+        description: "list lockdown-immune roles",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
+        name: "immunity-channel-add",
+        description: "make a channel immune to lockdown",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "channel",
+            description: "the channel to make immune to lockdown",
+            type: ApplicationCommandOptionType.Channel,
+            channelTypes: LOCKABLE_CHANNEL_TYPES,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "immunity-channel-remove",
+        description: "remove a channel from lockdown immunity",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "channel",
+            description: "the channel to remove from lockdown immunity",
+            type: ApplicationCommandOptionType.Channel,
+            channelTypes: LOCKABLE_CHANNEL_TYPES,
+            required: true,
+          },
+        ],
+      },
+      {
+        name: "immunity-channel-list",
+        description: "list lockdown-immune channels",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
     ],
   },
 
@@ -224,8 +298,32 @@ module.exports = {
         if (!role) return message.safeReply(`No role found matching \`${input}\``);
         response = await setBanishRole(message.guild, settings, role);
       }
+    } else if (group === "immunity") {
+      const kind = (args[1] || "").toLowerCase();
+      const action = (args[2] || "").toLowerCase();
+      if ((kind === "role" || kind === "channel") && action === "list") {
+        response = listLockdownImmunity(message.guild, settings, kind);
+      } else if ((kind === "role" || kind === "channel") && (action === "add" || action === "remove")) {
+        const query = args.slice(3).join(" ").trim();
+        if (!query) {
+          return message.safeReply(
+            kind === "role" ? "Mention a role or provide a role ID." : "Mention a channel or provide a channel ID."
+          );
+        }
+        if (kind === "role") {
+          const role = message.guild.findMatchingRoles(query)[0];
+          if (!role) return message.safeReply(`No role found matching \`${query}\``);
+          response = await modifyLockdownImmunity(message.guild, settings, "role", role, action);
+        } else {
+          const channel = message.guild.findMatchingChannels(query, LOCKABLE_CHANNEL_TYPES)[0];
+          if (!channel) return message.safeReply(`No channel found matching \`${query}\``);
+          response = await modifyLockdownImmunity(message.guild, settings, "channel", channel, action);
+        }
+      } else {
+        response = "Invalid usage. Use `setup immunity <role|channel> <add|remove|list> [target]`";
+      }
     } else {
-      response = "Invalid subcommand. Use `setup <status|modrole|warn|punishment|banish>`";
+      response = "Invalid subcommand. Use `setup <status|modrole|warn|punishment|banish|immunity>`";
     }
 
     await message.safeReply(response);
@@ -269,6 +367,22 @@ module.exports = {
       response = await setBanishRole(interaction.guild, settings, role);
     } else if (sub === "banish-clear") {
       response = await setBanishRole(interaction.guild, settings, null);
+    } else if (sub === "immunity-role-add") {
+      const role = interaction.options.getRole("role");
+      response = await modifyLockdownImmunity(interaction.guild, settings, "role", role, "add");
+    } else if (sub === "immunity-role-remove") {
+      const role = interaction.options.getRole("role");
+      response = await modifyLockdownImmunity(interaction.guild, settings, "role", role, "remove");
+    } else if (sub === "immunity-role-list") {
+      response = listLockdownImmunity(interaction.guild, settings, "role");
+    } else if (sub === "immunity-channel-add") {
+      const channel = interaction.options.getChannel("channel");
+      response = await modifyLockdownImmunity(interaction.guild, settings, "channel", channel, "add");
+    } else if (sub === "immunity-channel-remove") {
+      const channel = interaction.options.getChannel("channel");
+      response = await modifyLockdownImmunity(interaction.guild, settings, "channel", channel, "remove");
+    } else if (sub === "immunity-channel-list") {
+      response = listLockdownImmunity(interaction.guild, settings, "channel");
     } else {
       response = "Invalid subcommand";
     }
@@ -318,6 +432,8 @@ async function showStatus(guild, settings) {
       { name: "Mod Log Channel", value: modlog, inline: true },
       { name: "Max Warnings", value: warnLine, inline: true },
       { name: "Banish Role", value: banishText, inline: true },
+      { name: "Lockdown Immune Roles", value: formatImmunityList(guild, settings, "role").slice(0, 1024) },
+      { name: "Lockdown Immune Channels", value: formatImmunityList(guild, settings, "channel").slice(0, 1024) },
       { name: "Colour Roles", value: colorRolesText.slice(0, 1024) },
       { name: "Warn Escalation", value: escalationText.slice(0, 1024) },
       { name: "Channel Auto-Delete", value: autoDeleteText.slice(0, 1024) }
@@ -325,6 +441,69 @@ async function showStatus(guild, settings) {
     .setFooter({ text: "Use /setup or s!setup to change these settings" });
 
   return { embeds: [embed] };
+}
+
+function getLockdownImmunityIds(settings, kind) {
+  const key = kind === "role" ? "immune_roles" : "immune_channels";
+  const list = settings?.lockdown?.[key];
+  return Array.isArray(list) ? list.filter(Boolean) : [];
+}
+
+function formatImmunityList(guild, settings, kind) {
+  const ids = getLockdownImmunityIds(settings, kind);
+  if (ids.length === 0) return "None";
+  return ids
+    .map((id) => {
+      if (kind === "role") {
+        const role = guild.roles.cache.get(id);
+        return role ? role.toString() : `<@&${id}> (missing)`;
+      }
+      const channel = guild.channels.cache.get(id);
+      return channel ? channel.toString() : `<#${id}> (missing)`;
+    })
+    .join(", ");
+}
+
+function listLockdownImmunity(guild, settings, kind) {
+  const ids = getLockdownImmunityIds(settings, kind);
+  const label = kind === "role" ? "role" : "channel";
+  if (ids.length === 0) return `No lockdown-immune ${label}s configured.`;
+
+  const lines = ids.map((id) => {
+    if (kind === "role") {
+      const role = guild.roles.cache.get(id);
+      return `• ${role ? role.toString() : `<@&${id}> (missing)`}`;
+    }
+    const channel = guild.channels.cache.get(id);
+    return `• ${channel ? channel.toString() : `<#${id}> (missing)`}`;
+  });
+  const extra = kind === "role" ? "\n> Moderator roles are immune to lockdown automatically." : "";
+  return `**Lockdown-immune ${label}s:**\n${lines.join("\n")}${extra}`;
+}
+
+async function modifyLockdownImmunity(guild, settings, kind, target, action) {
+  if (!target) return `Select a valid ${kind}.`;
+  if (kind === "role" && target.id === guild.roles.everyone.id) {
+    return "`@everyone` cannot be a lockdown-immune role.";
+  }
+
+  const key = kind === "role" ? "immune_roles" : "immune_channels";
+  if (!settings.lockdown) settings.lockdown = {};
+  const ids = [...getLockdownImmunityIds(settings, kind)];
+  const existing = ids.includes(target.id);
+
+  if (action === "add") {
+    if (existing) return `${target.toString()} is already immune to lockdown.`;
+    ids.push(target.id);
+    settings.lockdown[key] = ids;
+    await settings.save();
+    return `${target.toString()} is now immune to lockdown.`;
+  }
+
+  if (!existing) return `${target.toString()} is not immune to lockdown.`;
+  settings.lockdown[key] = ids.filter((id) => id !== target.id);
+  await settings.save();
+  return `${target.toString()} is no longer immune to lockdown.`;
 }
 
 function listModRoles(guild, settings) {

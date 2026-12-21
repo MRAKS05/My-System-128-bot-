@@ -1,4 +1,5 @@
 const { getSettings } = require("@schemas/Guild");
+const { lockdownThread } = require("@helpers/Lockdown");
 const { automodHandler } = require("@src/handlers");
 const {
   getForumConfig,
@@ -14,9 +15,15 @@ const {
  */
 module.exports = async (client, thread) => {
   if (!thread.guild) return;
-  if (!isForumPost(thread)) return;
 
   const settings = await getSettings(thread.guild);
+  if (settings.lockdown?.active) {
+    await lockdownThread(thread, { by: "Lockdown guard", settings }).catch((ex) => {
+      client.logger?.error("threadCreate.lockdownThread", ex);
+    });
+  }
+
+  if (!isForumPost(thread)) return;
   const config = getForumConfig(settings, thread.parentId);
   if (!config) return;
 

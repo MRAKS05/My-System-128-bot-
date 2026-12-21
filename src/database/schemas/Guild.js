@@ -110,11 +110,22 @@ const Schema = new mongoose.Schema({
   lockdown_channels: { type: [String], default: [] },
   lockdown: {
     active: { type: Boolean, default: false },
+    immune_channels: { type: [String], default: [] },
+    immune_roles: { type: [String], default: [] },
     snapshots: [
       {
         _id: false,
         channel_id: String,
         previous: { type: String, enum: ["allow", "deny", "inherit"], default: "inherit" },
+        overwrites: [
+          {
+            _id: false,
+            target_id: String,
+            target_type: { type: String, enum: ["role", "member"], default: "role" },
+            permission: String,
+            previous: { type: String, enum: ["allow", "deny", "inherit"], default: "inherit" },
+          },
+        ],
       },
     ],
   },
