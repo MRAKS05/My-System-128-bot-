@@ -5,6 +5,7 @@ const { getAutoModLogs } = require("@schemas/AutomodLogs");
 const WarnSystem = require("@helpers/WarnSystem");
 
 const MAX_FIELD = 1024;
+const MAX_DESCRIPTION = 4096;
 
 function timestamp(date) {
   const value = date ? new Date(date).getTime() : NaN;
@@ -17,15 +18,78 @@ function trim(text, max) {
   return value.length > max ? `${value.slice(0, Math.max(0, max - 1))}…` : value;
 }
 
+function clean(text, max = 1000) {
+  return trim(String(text ?? "").replace(/\s+/g, " ").trim(), max);
+}
+
+function adminLabel(admin) {
+  return clean(admin?.tag || admin?.username || admin?.id || "Unknown", 32);
+}
+
+function botIcon(guild) {
+  return guild?.client?.user?.displayAvatarURL?.({ size: 128 }) ?? guild?.iconURL?.() ?? undefined;
+}
+
+function footer(guild, text) {
+  return { text, iconURL: guild?.iconURL?.() ?? undefined };
+}
+
+function formatPath(rules, empty = "No escalation path configured.") {
+  if (!Array.isArray(rules) || rules.length === 0) return `-# ${empty}`;
+  return trim(
+    rules
+      .map((rule) => `\`${String(rule.limit).padStart(2, "0")}\` **${WarnSystem.formatRule(rule)}**`)
+      .join("  →  "),
+    MAX_FIELD
+  );
+}
+
+function formatNextLine(next, pool) {
+  if (!next) return "-# No further automatic punishments configured.";
+  const config = WarnSystem.POOLS[pool];
+  const unit = config?.unit || "warning";
+  const remaining = Math.max(0, Number(next.remaining || 0));
+  return `**${remaining}** more ${unit}${remaining === 1 ? "" : "s"} → **${WarnSystem.formatRule(next)}**`;
+}
+
+function formatUpcoming(result, pool) {
+  const config = WarnSystem.POOLS[pool];
+  const unit = config?.unit || "warning";
+  const lines = [formatNextLine(result.next, pool)];
+  for (const step of (result.upcoming || []).slice(1, 3)) {
+    const remaining = Math.max(0, Number(step.remaining || 0));
+    lines.push(`-# Then ${remaining} more ${unit}${remaining === 1 ? "" : "s"} → ${WarnSystem.formatRule(step)}`);
+  }
+  return lines.join("\n");
+}
+
+function formatAppliedCompact(applied, pool) {
+  if (!applied) return "-# No automatic action triggered.";
+  const unit = WarnSystem.POOLS[pool]?.unit || "warning";
+  if (applied.ok) {
+    return `**${WarnSystem.formatRule(applied)}** applied\n-# Triggered at ${applied.limit} ${unit}${
+      applied.limit === 1 ? "" : "s"
+    }`;
+  }
+  return `-# **${WarnSystem.formatRule(applied)}** failed — staff notified.`;
+}
+
+function formatTriggers(triggerFields) {
+  const parts = (triggerFields || [])
+    .filter((field) => field?.name && field?.value !== undefined)
+    .slice(0, 8)
+    .map((field) => `**${clean(field.name, 40)}** ${clean(field.value, 90)}`);
+  return trim(parts.join(" · "), 900);
+}
+
 function formatRecentManual(logs, limit = 5) {
   const recent = [...(logs || [])].slice(-limit).reverse();
-  if (!recent.length) return "No manual warnings recorded.";
+  if (!recent.length) return "-# No manual warnings recorded.";
   return trim(
     recent
       .map((warning) => {
-        const admin = warning.admin?.tag || warning.admin?.username || warning.admin?.id || "Unknown";
-        const reason = String(warning.reason || "No reason provided").replace(/\n+/g, " ");
-        return `• ${trim(reason, 90)} — ${admin} (${timestamp(warning.created_at)})`;
+        const reason = clean(warning.reason || "No reason provided", 90);
+        return `• ${reason} — ${adminLabel(warning.admin)} · ${timestamp(warning.created_at)}`;
       })
       .join("\n"),
     MAX_FIELD
@@ -34,34 +98,62 @@ function formatRecentManual(logs, limit = 5) {
 
 function formatRecentAutomod(logs, limit = 5) {
   const recent = [...(logs || [])].slice(-limit).reverse();
-  if (!recent.length) return "No automod strikes recorded.";
+  if (!recent.length) return "-# No automod strikes recorded.";
   return trim(
     recent
       .map((log) => {
-        const reason = String(log.reason || "Automod violation").replace(/\n+/g, " · ");
-        const content = log.content ? ` — "${trim(String(log.content).replace(/\n+/g, " "), 60)}"` : "";
-        const strikes = log.strikes ? ` (+${log.strikes})` : "";
-        return `• ${trim(reason, 90)}${strikes}${content} (${timestamp(log.created_at)})`;
+        const reason = clean(log.reason || "Automod violation", 80);
+        const strikes = log.strikes ? ` **(+${log.strikes})**` : "";
+        const content = log.content ? ` · "${clean(log.content, 50)}"` : "";
+        return `• ${reason}${strikes}${content} · ${timestamp(log.created_at)}`;
       })
       .join("\n"),
     MAX_FIELD
   );
 }
 
-function formatUpcoming(result, pool) {
-  const lines = [WarnSystem.formatNext(result.next, pool)];
-  for (const step of (result.upcoming || []).slice(1, 3)) {
-    lines.push(`Then: ${WarnSystem.formatNext(step, pool)}`);
-  }
-  return lines.join("\n");
+function formatManualList(logs) {
+  const list = [...(logs || [])];
+  if (!list.length) return "-# No manual warnings recorded.";
+  return trim(
+    list
+      .map((warning, index) => {
+        const reason = clean(warning.reason || "No reason provided", 160);
+        return `\`${String(index + 1).padStart(2, "0")}\` ${reason} — ${adminLabel(warning.admin)} · ${timestamp(
+          warning.created_at
+        )}`;
+      })
+      .join("\n"),
+    MAX_DESCRIPTION
+  );
 }
 
-function formatAppliedForUser(applied) {
-  if (!applied) return "No punishment applied.";
-  if (applied.ok) {
-    return `**${WarnSystem.formatRule(applied)}** — triggered at ${applied.limit}.`;
-  }
-  return `**${WarnSystem.formatRule(applied)}** could not be applied automatically; staff have been notified.`;
+function formatAutomodList(logs) {
+  const list = [...(logs || [])];
+  if (!list.length) return "-# No automod strikes recorded.";
+  return trim(
+    list
+      .map((log, index) => {
+        const reason = clean(log.reason || "Automod violation", 90);
+        const strikes = log.strikes ? ` **(+${log.strikes})**` : "";
+        const content = log.content ? ` · "${clean(log.content, 60)}"` : "";
+        return `\`${String(index + 1).padStart(2, "0")}\` ${reason}${strikes}${content} · ${timestamp(
+          log.created_at
+        )}`;
+      })
+      .join("\n"),
+    MAX_DESCRIPTION
+  );
+}
+
+function formatStatusNext(status, pool) {
+  if (!status?.next) return "-# No further automatic steps.";
+  const config = WarnSystem.POOLS[pool];
+  const unit = config?.unit || "warning";
+  const remaining = Math.max(0, Number(status.next.remaining || 0));
+  return `-# Next · **${remaining}** more ${unit}${remaining === 1 ? "" : "s"} → **${WarnSystem.formatRule(
+    status.next
+  )}**`;
 }
 
 function buildNoticeEmbed({
@@ -74,58 +166,70 @@ function buildNoticeEmbed({
   recent,
   triggerFields = [],
   content,
-  strikesAdded,
 }) {
   const isAutomod = pool === "automod";
-  const config = WarnSystem.POOLS[pool];
   const user = target?.user ?? target;
   const ladder = result.ladder || WarnSystem.getLadder(settings, pool);
   const otherPool = isAutomod ? "manual" : "automod";
   const otherCount = Number(result.counts?.[otherPool] || 0);
+  const otherUnit = WarnSystem.POOLS[otherPool].unit;
+  const metaParts = [clean(guild.name, 80)];
 
-  const fields = [];
-  for (const field of triggerFields.slice(0, 15)) {
-    fields.push({ name: field.name, value: trim(field.value, MAX_FIELD), inline: field.inline ?? true });
+  if (isAutomod) {
+    metaParts.push(`Automod strikes **${result.total}**`);
+    if (otherCount > 0) metaParts.push(`Manual warnings **${otherCount}**`);
+  } else {
+    metaParts.push(`Manual warnings **${result.total}**`);
+    if (otherCount > 0) metaParts.push(`${otherUnit === "strike" ? "Automod strikes" : "Automod warnings"} **${otherCount}**`);
   }
-
-  const registryLines = [`${config.label} ${config.unit}s: **${result.total}**`];
-  if (otherCount > 0) {
-    registryLines.push(`${otherPool} ${WarnSystem.POOLS[otherPool].unit}s: **${otherCount}**`);
-  }
-  fields.push({ name: "REGISTRY", value: registryLines.join("\n"), inline: false });
-
-  fields.push({
-    name: isAutomod ? "RECENT AUTOMOD STRIKES" : "RECENT WARNINGS",
-    value: isAutomod ? formatRecentAutomod(recent) : formatRecentManual(recent),
-    inline: false,
-  });
-  fields.push({ name: "JUST APPLIED", value: formatAppliedForUser(result.applied), inline: false });
-  fields.push({ name: "NEXT PUNISHMENT", value: trim(formatUpcoming(result, pool), MAX_FIELD), inline: false });
-  fields.push({ name: "ESCALATION LADDER", value: trim(WarnSystem.formatLadder(ladder), MAX_FIELD), inline: false });
 
   const descriptionLines = [];
   if (isAutomod) {
-    const added = Number(strikesAdded || result.delta || 1);
-    descriptionLines.push("`SYSTEM 128 // INFRACTION LOGGED` — your transmission was flagged.");
-    descriptionLines.push("");
-    descriptionLines.push(`**Guild:** ${guild.name}`);
-    descriptionLines.push(`**Added:** +${added} strike${added === 1 ? "" : "s"}`);
-    if (content) descriptionLines.push(`**Content:** ${trim(String(content).replace(/\n+/g, " "), 300)}`);
+    const triggerText = formatTriggers(triggerFields);
+    if (triggerText) descriptionLines.push(`> **Triggered by** · ${triggerText}`);
+    if (content) descriptionLines.push(`> **Content** · "${clean(content, 300)}"`);
+    if (descriptionLines.length) descriptionLines.push("");
   } else {
-    descriptionLines.push("`SYSTEM 128 // WARNING LOGGED` — your conduct has been recorded.");
+    descriptionLines.push(`> **Reason** · ${clean(reason || "No reason provided", 1000)}`);
     descriptionLines.push("");
-    descriptionLines.push(`**Guild:** ${guild.name}`);
-    descriptionLines.push(`**Reason:** ${trim(reason || "No reason provided", 1000)}`);
   }
+  descriptionLines.push(`-# ${metaParts.join(" • ")}`);
 
   const embed = new EmbedBuilder()
     .setColor(isAutomod ? AUTOMOD.DM_EMBED || EMBED_COLORS.BOT_EMBED : EMBED_COLORS.WARNING)
-    .setAuthor({ name: isAutomod ? "SYSTEM 128 // AUTOMOD INFRACTION" : "SYSTEM 128 // WARNING REGISTRY" })
-    .setDescription(descriptionLines.join("\n").slice(0, 4096))
-    .setThumbnail(guild.iconURL() ?? user?.displayAvatarURL?.() ?? null)
-    .addFields(fields)
-    .setFooter({ text: isAutomod ? "SYSTEM 128 // AUTOMOD" : "SYSTEM 128 // WARNING REGISTRY" })
+    .setAuthor({
+      name: isAutomod ? "SYSTEM 128 // AUTOMOD INFRACTION" : "SYSTEM 128 // WARNING REGISTRY",
+      iconURL: botIcon(guild),
+    })
+    .setTitle(isAutomod ? "Message Flagged" : "Conduct Flagged")
+    .setDescription(trim(descriptionLines.join("\n"), MAX_DESCRIPTION))
+    .addFields(
+      {
+        name: "Enforcement",
+        value: trim(formatAppliedCompact(result.applied, pool), MAX_FIELD),
+        inline: true,
+      },
+      {
+        name: "Up Next",
+        value: trim(formatUpcoming(result, pool), MAX_FIELD),
+        inline: true,
+      },
+      {
+        name: "Escalation Path",
+        value: formatPath(ladder),
+        inline: false,
+      },
+      {
+        name: isAutomod ? "Recent Automod Strikes" : "Recent Warnings",
+        value: isAutomod ? formatRecentAutomod(recent) : formatRecentManual(recent),
+        inline: false,
+      }
+    )
+    .setFooter(footer(guild, "SYSTEM 128 // automated moderation"))
     .setTimestamp();
+
+  const thumb = user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? null;
+  if (thumb) embed.setThumbnail(thumb);
 
   return embed;
 }
@@ -154,7 +258,6 @@ async function notifyAutomodViolation({
   reason,
   triggerFields = [],
   content,
-  strikesAdded,
 }) {
   const user = target?.user ?? target;
   if (!user?.send) return;
@@ -169,7 +272,6 @@ async function notifyAutomodViolation({
     recent: logs,
     triggerFields,
     content,
-    strikesAdded,
   });
   await user.send({ embeds: [embed] }).catch(() => {});
 }
@@ -196,56 +298,84 @@ async function buildMemberOverviewEmbed(guild, target, settings, memberDb) {
     getAutoModLogs(guild.id, user.id).catch(() => []),
   ]);
 
-  const nextLine = (status, pool) => {
-    const lines = [WarnSystem.formatNext(status.next, pool)];
-    for (const step of status.upcoming.slice(1, 3)) {
-      lines.push(`Then: ${WarnSystem.formatNext(step, pool)}`);
-    }
-    return lines.join("\n");
-  };
+  const pathLines = [
+    `**Manual** · ${formatPath(manualStatus.ladder, "None")}`,
+    `**Automod** · ${formatPath(automodStatus.ladder, "None")}`,
+  ];
+  const activity = [
+    "**Manual Warnings**",
+    formatRecentManual(manualLogs, 3),
+    "",
+    "**Automod Strikes**",
+    formatRecentAutomod(automodLogs, 3),
+  ].join("\n");
 
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.BOT_EMBED)
     .setAuthor({
-      name: `SYSTEM 128 // WARNING REGISTRY — ${user.username}`,
-      iconURL: user.displayAvatarURL?.() ?? undefined,
+      name: "SYSTEM 128 // WARNING REGISTRY",
+      iconURL: user.displayAvatarURL?.({ size: 128 }) ?? undefined,
     })
+    .setTitle(user.username)
+    .setDescription(`-# ${clean(guild.name, 80)} • member warning record`)
     .addFields(
       {
-        name: "MANUAL WARNINGS",
-        value: `**${manualCount}**\nNext: ${trim(nextLine(manualStatus, "manual"), 900)}`,
+        name: "Manual Warnings",
+        value: `**${manualCount}**\n${formatStatusNext(manualStatus, "manual")}`,
         inline: true,
       },
       {
-        name: "AUTOMOD STRIKES",
-        value: `**${automodCount}**\nNext: ${trim(nextLine(automodStatus, "automod"), 900)}`,
+        name: "Automod Strikes",
+        value: `**${automodCount}**\n${formatStatusNext(automodStatus, "automod")}`,
         inline: true,
       },
-      {
-        name: "MANUAL LADDER",
-        value: trim(WarnSystem.formatLadder(manualStatus.ladder), MAX_FIELD),
-        inline: false,
-      },
-      {
-        name: "AUTOMOD LADDER",
-        value: trim(WarnSystem.formatLadder(automodStatus.ladder), MAX_FIELD),
-        inline: false,
-      },
-      {
-        name: "RECENT WARNINGS",
-        value: formatRecentManual(manualLogs),
-        inline: false,
-      },
-      {
-        name: "RECENT AUTOMOD STRIKES",
-        value: formatRecentAutomod(automodLogs),
-        inline: false,
-      }
+      { name: "Escalation Path", value: trim(pathLines.join("\n"), MAX_FIELD), inline: false },
+      { name: "Recent Activity", value: trim(activity, MAX_FIELD), inline: false }
     )
-    .setFooter({ text: "SYSTEM 128 // WARNING REGISTRY" })
+    .setFooter(footer(guild, "SYSTEM 128 // warning registry"))
     .setTimestamp();
 
   return embed;
+}
+
+function buildPoolListEmbed({ guild, target, pool, logs, settings, memberDb }) {
+  const user = target?.user ?? target;
+  const isAutomod = pool === "automod";
+  const config = WarnSystem.POOLS[pool];
+  const otherPool = isAutomod ? "manual" : "automod";
+  const otherConfig = WarnSystem.POOLS[otherPool];
+  const count = Number(memberDb?.[config.countField] || 0);
+  const otherCount = Number(memberDb?.[otherConfig.countField] || 0);
+  const status = WarnSystem.getPoolStatus(settings, pool, count, memberDb?.[config.markerField] || 0);
+
+  const embed = new EmbedBuilder()
+    .setColor(EMBED_COLORS.BOT_EMBED)
+    .setAuthor({
+      name: `SYSTEM 128 // ${isAutomod ? "AUTOMOD STRIKES" : "WARNING REGISTRY"}`,
+      iconURL: user?.displayAvatarURL?.({ size: 128 }) ?? undefined,
+    })
+    .setTitle(`${user.username} · ${isAutomod ? "Automod Strikes" : "Manual Warnings"}`)
+    .setDescription(isAutomod ? formatAutomodList(logs) : formatManualList(logs))
+    .addFields(
+      {
+        name: "Record",
+        value: `**${count}** ${config.unit}${count === 1 ? "" : "s"}\n-# ${otherConfig.unit}s: **${otherCount}**`,
+        inline: true,
+      },
+      {
+        name: "Up Next",
+        value: trim(formatUpcoming({ next: status.next, upcoming: status.upcoming }, pool), MAX_FIELD),
+        inline: true,
+      },
+      { name: "Escalation Path", value: formatPath(status.ladder), inline: false }
+    )
+    .setFooter(footer(guild, "SYSTEM 128 // warning registry"))
+    .setTimestamp();
+
+  const thumb = user?.displayAvatarURL?.({ size: 128 }) ?? null;
+  if (thumb) embed.setThumbnail(thumb);
+
+  return { embeds: [embed] };
 }
 
 module.exports = {
@@ -253,6 +383,7 @@ module.exports = {
   notifyManualWarning,
   notifyAutomodViolation,
   buildMemberOverviewEmbed,
+  buildPoolListEmbed,
   formatRecentManual,
   formatRecentAutomod,
 };

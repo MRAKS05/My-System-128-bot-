@@ -334,29 +334,43 @@ async function notifyTarget(target, { guild, action, reason, duration }) {
   if (!user?.send) return;
 
   const status = STATUS_LABELS[action] ?? action.toUpperCase();
+  const title = status
+    .toLowerCase()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+  const cleanReason = String(reason || "No reason provided")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 1000);
+
+  const meta = [guild.name];
+  let formattedDuration = null;
+  if (duration) {
+    formattedDuration = typeof duration === "number" ? timeformat(Math.floor(duration / 1000)) : duration;
+    if (formattedDuration) meta.push(`Duration · ${formattedDuration}`);
+  }
+
   const embed = new EmbedBuilder()
     .setColor(EMBED_COLORS.ERROR)
-    .setTitle("SYSTEM 128 // MODERATION NOTICE")
-    .setDescription(`STATUS: **${status}**\nSERVER: **${guild.name}**`)
+    .setAuthor({
+      name: "SYSTEM 128 // MODERATION NOTICE",
+      iconURL: guild.client?.user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? undefined,
+    })
+    .setTitle(title)
+    .setDescription(`> **Reason** · ${cleanReason}\n\n-# ${meta.join(" • ")}`)
     .setFooter({ text: "SYSTEM 128 // automated enforcement", iconURL: guild.iconURL() ?? undefined })
     .setTimestamp();
-
-  const fields = [{ name: "REASON", value: (reason || "No reason provided").slice(0, 1000) }];
-  if (duration) {
-    const formatted = typeof duration === "number" ? timeformat(Math.floor(duration / 1000)) : duration;
-    if (formatted) fields.push({ name: "DURATION", value: formatted });
-  }
-  embed.addFields(fields);
 
   if (action === "unban") {
     const invite = await createInvite(guild);
     embed
       .setColor(EMBED_COLORS.SUCCESS)
       .setDescription(
-        `STATUS: **${status}**\nSERVER: **${guild.name}**\n\nACCESS RESTORED. You are welcome back in the network.`
+        `> **Reason** · ${cleanReason}\n\n-# ${meta.join(
+          " • "
+        )} • Access restored\nRejoin with the link below or ask a staff member for an invite.`
       )
       .addFields({
-        name: "REJOIN LINK",
+        name: "Rejoin Link",
         value: invite ? invite : "Ask a staff member for an invite.",
       });
   }

@@ -1,10 +1,9 @@
-const { EmbedBuilder, ApplicationCommandOptionType } = require("discord.js");
+const { ApplicationCommandOptionType } = require("discord.js");
 const { getWarningLogs, clearWarningLogs } = require("@schemas/ModLog");
 const { getAutoModLogs, clearAutoModLogs } = require("@schemas/AutomodLogs");
 const { getMember } = require("@schemas/Member");
-const { EMBED_COLORS } = require("@root/config");
 const WarnSystem = require("@helpers/WarnSystem");
-const { buildMemberOverviewEmbed } = require("@helpers/WarnNotice");
+const { buildMemberOverviewEmbed, buildPoolListEmbed } = require("@helpers/WarnNotice");
 
 const userOption = {
   name: "user",
@@ -161,51 +160,20 @@ module.exports = {
   },
 };
 
-function buildNextText(settings, memberDb, pool) {
-  const config = WarnSystem.POOLS[pool];
-  const count = Number(memberDb[config.countField] || 0);
-  const status = WarnSystem.getPoolStatus(settings, pool, count, memberDb[config.markerField] || 0);
-  const lines = [WarnSystem.formatNext(status.next, pool)];
-  for (const step of status.upcoming.slice(1, 3)) {
-    lines.push(`Then: ${WarnSystem.formatNext(step, pool)}`);
-  }
-  return { count, status, nextText: lines.join("\n") };
-}
-
 async function listWarnings(target, guildId, settings) {
   if (!target) return "No user provided";
   if (target.user.bot) return "Bots don't have warnings";
 
-  const warnings = await getWarningLogs(guildId, target.id);
+  const logs = await getWarningLogs(guildId, target.id);
   const memberDb = await getMember(guildId, target.id);
-  const manual = buildNextText(settings, memberDb, "manual");
-  const automodCount = Number(memberDb.automod_warnings || 0);
-
-  const acc = warnings.length
-    ? warnings
-        .map((warning, i) => {
-          const admin = warning.admin?.tag || warning.admin?.username || warning.admin?.id || "Unknown";
-          return `${i + 1}. ${warning.reason} [By ${admin}]`;
-        })
-        .join("\n")
-        .slice(0, 4000)
-    : "No manual warnings recorded.";
-
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setAuthor({ name: `${target.user.username}'s manual warnings (${manual.count} total)` })
-    .setDescription(acc)
-    .addFields(
-      {
-        name: "REGISTRY",
-        value: `Manual warnings: **${manual.count}**\nAutomod strikes: **${automodCount}**`,
-        inline: true,
-      },
-      { name: "NEXT PUNISHMENT", value: manual.nextText.slice(0, 1024), inline: false },
-      { name: "MANUAL LADDER", value: WarnSystem.formatLadder(manual.status.ladder).slice(0, 1024), inline: false }
-    );
-
-  return { embeds: [embed] };
+  return buildPoolListEmbed({
+    guild: target.guild,
+    target,
+    pool: "manual",
+    logs,
+    settings,
+    memberDb,
+  });
 }
 
 async function listAutomodWarnings(target, guildId, settings) {
@@ -214,36 +182,14 @@ async function listAutomodWarnings(target, guildId, settings) {
 
   const logs = await getAutoModLogs(guildId, target.id);
   const memberDb = await getMember(guildId, target.id);
-  const automod = buildNextText(settings, memberDb, "automod");
-  const manualCount = Number(memberDb.manual_warnings || 0);
-
-  const acc = logs.length
-    ? logs
-        .map((log, i) => {
-          const reason = String(log.reason || "Automod violation").replace(/\n+/g, " · ");
-          const content = log.content ? ` — "${String(log.content).slice(0, 80)}"` : "";
-          const strikes = log.strikes ? ` (+${log.strikes} strike${log.strikes === 1 ? "" : "s"})` : "";
-          return `${i + 1}. ${reason}${strikes}${content}`;
-        })
-        .join("\n")
-        .slice(0, 4000)
-    : "No automod strikes recorded.";
-
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setAuthor({ name: `${target.user.username}'s automod strikes (${automod.count} total)` })
-    .setDescription(acc)
-    .addFields(
-      {
-        name: "REGISTRY",
-        value: `Automod strikes: **${automod.count}**\nManual warnings: **${manualCount}**`,
-        inline: true,
-      },
-      { name: "NEXT PUNISHMENT", value: automod.nextText.slice(0, 1024), inline: false },
-      { name: "AUTOMOD LADDER", value: WarnSystem.formatLadder(automod.status.ladder).slice(0, 1024), inline: false }
-    );
-
-  return { embeds: [embed] };
+  return buildPoolListEmbed({
+    guild: target.guild,
+    target,
+    pool: "automod",
+    logs,
+    settings,
+    memberDb,
+  });
 }
 
 async function overviewWarnings(target, guild, settings) {
