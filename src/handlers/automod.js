@@ -1,7 +1,7 @@
 const { EmbedBuilder } = require("discord.js");
 const { containsLink, containsDiscordInvite } = require("@helpers/Utils");
-const { getMember } = require("@schemas/Member");
-const ModUtils = require("@helpers/ModUtils");
+const WarnSystem = require("@helpers/WarnSystem");
+const WarnNotice = require("@helpers/WarnNotice");
 const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
@@ -352,6 +352,85 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     }
   }
 
+  let escalationResult = null;
+
+  if (strikesTotal > 0) {
+    const targetMember = member || (await guild.members.fetch(author.id).catch(() => null));
+    const reason = fields.map((field) => field.name + ": " + field.value).join("\n");
+    const autoReason = `SYSTEM 128 // AUTOMOD — ${fields.map((field) => field.name).join(", ")}`.slice(0, 500);
+
+    // log to db (before the notice so recent history includes this violation)
+    await addAutoModLogToDb(targetMember || { guild, id: author.id }, content, reason, strikesTotal).catch(() => {});
+
+    // automod pool only — never touches manual warnings
+    escalationResult = await WarnSystem.applyWarning(
+      guild,
+      targetMember || author,
+      "automod",
+      strikesTotal,
+      settings,
+      autoReason
+    );
+
+    // send automod log with pool count / escalation / next step for staff
+    if (settings.modlog_channel) {
+      const escalationFields = escalationResult
+        ? [
+            { name: "Automod Strikes", value: String(escalationResult.total), inline: true },
+            {
+              name: "Escalation",
+              value: escalationResult.applied
+                ? escalationResult.applied.ok
+                  ? `${WarnSystem.formatRule(escalationResult.applied)} (applied)`
+                  : `${WarnSystem.formatRule(escalationResult.applied)} failed: ${
+                      escalationResult.applied.message ||
+                      WarnSystem.describeFailure(escalationResult.applied.status)
+                    }`
+                : "None",
+              inline: true,
+            },
+            {
+              name: "Next Punishment",
+              value: WarnSystem.formatNext(escalationResult.next, "automod"),
+              inline: false,
+            },
+          ]
+        : [];
+
+      const logEmbed = new EmbedBuilder()
+        .setAuthor({ name: "SYSTEM 128 // AUTOMOD" })
+        .setThumbnail(author.displayAvatarURL())
+        .setColor(AUTOMOD.LOG_EMBED)
+        .addFields([...fields, ...escalationFields].slice(0, 25))
+        .setDescription(
+          `\`SYSTEM 128 // AUTOMOD LOG\` — signal intercepted and filtered.\n\n` +
+            `**Channel:** ${channel.toString()}\n` +
+            `**Content:**\n${content}`
+        )
+        .setFooter({
+          text: `SYSTEM 128 // AUTOMOD • ${author.username} | ${author.id}`,
+          iconURL: author.avatarURL(),
+        })
+        .setTimestamp();
+
+      await sendLog(guild, settings.modlog_channel, { embeds: [logEmbed] });
+    }
+
+    // DM infraction + warning registry reminder
+    if (escalationResult) {
+      await WarnNotice.notifyAutomodViolation({
+        guild,
+        target: targetMember || author,
+        result: escalationResult,
+        settings,
+        reason,
+        triggerFields: fields,
+        content,
+        strikesAdded: strikesTotal,
+      });
+    }
+  }
+
   // delete message (or forum post) if needed
   if (shouldDelete) {
     if (forumThread) {
@@ -370,78 +449,23 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
     } else if (message.deletable) {
       markAutomodDeleted(message.id);
       const triggers = fields.map((field) => field.name).join(", ");
+      const strikeLine = escalationResult
+        ? ` • Strikes: ${escalationResult.total}${
+            escalationResult.next ? ` • Next: ${WarnSystem.formatNext(escalationResult.next, "automod")}` : ""
+          }`
+        : "";
       message
         .delete()
         .then(() =>
           channel.safeSend(
-            `\`SYSTEM 128 // AUTOMOD\` — transmission purged.${triggers ? ` Trigger: ${triggers}` : ""}`.slice(0, 1500),
+            `\`SYSTEM 128 // AUTOMOD\` — transmission purged.${
+              triggers ? ` Trigger: ${triggers}` : ""
+            }${strikeLine}`.slice(0, 1500),
             5
           )
         )
         .catch(() => {});
     }
-  }
-
-  if (strikesTotal > 0) {
-    // add warnings to member (shared pool with manual /warn)
-    const memberDb = await getMember(guild.id, author.id);
-    memberDb.warnings = (memberDb.warnings || 0) + strikesTotal;
-    const totalWarnings = memberDb.warnings;
-    const maxWarnings = Number(settings.max_warn?.limit ?? automod.strikes ?? 10);
-    const targetMember = member || (await guild.members.fetch(author.id).catch(() => null));
-
-    // log to db
-    const reason = fields.map((field) => field.name + ": " + field.value).join("\n");
-    addAutoModLogToDb(targetMember || { guild, id: author.id }, content, reason, strikesTotal).catch(() => {});
-
-    // send automod log
-    if (settings.modlog_channel) {
-      const logEmbed = new EmbedBuilder()
-        .setAuthor({ name: "SYSTEM 128 // AUTOMOD" })
-        .setThumbnail(author.displayAvatarURL())
-        .setColor(AUTOMOD.LOG_EMBED)
-        .addFields(fields)
-        .setDescription(
-          `\`SYSTEM 128 // AUTOMOD LOG\` — signal intercepted and filtered.\n\n` +
-            `**Channel:** ${channel.toString()}\n` +
-            `**Content:**\n${content}`
-        )
-        .setFooter({
-          text: `SYSTEM 128 // AUTOMOD • ${author.username} | ${author.id}`,
-          iconURL: author.avatarURL(),
-        })
-        .setTimestamp();
-
-      await sendLog(guild, settings.modlog_channel, { embeds: [logEmbed] });
-    }
-
-    // DM strike details
-    const strikeEmbed = new EmbedBuilder()
-      .setColor(AUTOMOD.DM_EMBED)
-      .setThumbnail(guild.iconURL())
-      .setAuthor({ name: "SYSTEM 128 // AUTOMOD INFRACTION" })
-      .addFields(fields)
-      .setDescription(
-        `\`SYSTEM 128 // INFRACTION LOGGED\` — your transmission was flagged.\n\n` +
-          `> ${strikesTotal} warning${strikesTotal === 1 ? "" : "s"} added to your record.\n\n` +
-          `**Guild:** ${guild.name}\n` +
-          `**Total Warnings:** ${totalWarnings} out of ${maxWarnings}`
-      )
-      .setFooter({ text: "SYSTEM 128 // AUTOMOD" })
-      .setTimestamp();
-
-    author.send({ embeds: [strikeEmbed] }).catch((ex) => {});
-
-    // shared warning action pipeline (same as manual warnings)
-    await ModUtils.applyWarningAction(
-      guild,
-      targetMember || author,
-      memberDb,
-      settings,
-      "SYSTEM 128 // AUTOMOD — max warnings reached"
-    ).catch(() => {});
-
-    await memberDb.save();
   }
 
   return { violated: strikesTotal > 0, skipped: false, strikesTotal, shouldDelete };

@@ -2,6 +2,9 @@ const { ApplicationCommandOptionType, ChannelType } = require("discord.js");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 const { buildStatusPayload } = require("@helpers/AutomodPanel");
 const { resolveChannels } = require("@helpers/AutomodParsing");
+const WarnSystem = require("@helpers/WarnSystem");
+
+const ACTION_CHOICES = WarnSystem.getActionChoices();
 
 /**
  * @type {import("@structures/Command")}
@@ -21,11 +24,11 @@ module.exports = {
       },
       {
         trigger: "strikes <number>",
-        description: "maximum number of strikes a member can receive before taking an action",
+        description: "set the automod ladder strike threshold (final automod rule)",
       },
       {
-        trigger: "action <TIMEOUT|KICK|BAN>",
-        description: "set action to be performed after receiving maximum strikes",
+        trigger: "action <action>",
+        description: "set the action for the automod ladder final rule",
       },
       {
         trigger: "debug <on|off>",
@@ -60,7 +63,7 @@ module.exports = {
       },
       {
         name: "strikes",
-        description: "set maximum number of strikes before taking an action",
+        description: "set the automod ladder strike threshold (final automod rule)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -75,7 +78,7 @@ module.exports = {
       },
       {
         name: "action",
-        description: "set action to be performed after receiving maximum strikes",
+        description: "set the action for the automod ladder final rule",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -83,20 +86,7 @@ module.exports = {
             description: "action to perform",
             type: ApplicationCommandOptionType.String,
             required: true,
-            choices: [
-              {
-                name: "TIMEOUT",
-                value: "TIMEOUT",
-              },
-              {
-                name: "KICK",
-                value: "KICK",
-              },
-              {
-                name: "BAN",
-                value: "BAN",
-              },
-            ],
+            choices: ACTION_CHOICES,
           },
         ],
       },
@@ -206,11 +196,11 @@ module.exports = {
       if (!Number.isInteger(strikes) || strikes < 1) {
         return message.safeReply("Strikes must be a valid number greater than 0");
       }
-      response = await setStrikes(settings, strikes);
+      response = await setStrikes(message.guild, settings, strikes);
     } else if (input === "action") {
       const action = (args[1] || "").toUpperCase();
-      if (!action || !["TIMEOUT", "KICK", "BAN"].includes(action))
-        return message.safeReply("Not a valid action. Action can be `Timeout`/`Kick`/`Ban`");
+      if (!action || !WarnSystem.ACTIONS[action])
+        return message.safeReply(`Not a valid action. Action can be ${WarnSystem.ACTION_NAMES.join("/")}`);
       response = await setAction(settings, message.guild, action);
     } else if (input === "debug") {
       const status = (args[1] || "").toLowerCase();
@@ -255,7 +245,8 @@ module.exports = {
     let response;
 
     if (sub === "status") response = buildStatusPayload(settings, interaction.guild);
-    else if (sub === "strikes") response = await setStrikes(settings, interaction.options.getInteger("amount"));
+    else if (sub === "strikes")
+      response = await setStrikes(interaction.guild, settings, interaction.options.getInteger("amount"));
     else if (sub === "action")
       response = await setAction(settings, interaction.guild, interaction.options.getString("action"));
     else if (sub === "debug") response = await setDebug(settings, interaction.options.getString("status"));
@@ -363,39 +354,51 @@ async function applyWhitelistRemove(guild, settings, channels, missing = []) {
   return lines.join("\n");
 }
 
-async function setStrikes(settings, strikes) {
+async function setStrikes(guild, settings, strikes) {
   const limit = Number.parseInt(strikes, 10);
   if (!Number.isInteger(limit) || limit < 1) return "Warning limit must be a valid number greater than 0.";
-  settings.max_warn.limit = limit;
+
+  const ladder = WarnSystem.getLadder(settings, "automod");
+  const currentLimit = Number(settings.automod?.strikes ?? 0);
+  const existing = ladder.find((rule) => rule.limit === currentLimit) || ladder[ladder.length - 1] || null;
+  const action = String(existing?.action || settings.automod?.action || "TIMEOUT").toUpperCase();
+  const result = WarnSystem.upsertRule(guild, settings, "automod", {
+    limit,
+    action,
+    duration: existing?.action === action ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
+
+  if (existing && existing.limit !== limit) WarnSystem.removeRule(settings, "automod", existing.limit);
   settings.automod.strikes = limit;
-  await settings.save();
-  return `Configuration saved! Warning limit (automod + manual warns) is set to ${limit}`;
-}
-
-async function setAction(settings, guild, action) {
-  if (action === "TIMEOUT") {
-    if (!guild.members.me.permissions.has("ModerateMembers")) {
-      return "I do not have permission to timeout members";
-    }
-  }
-
-  if (action === "KICK") {
-    if (!guild.members.me.permissions.has("KickMembers")) {
-      return "I do not have permission to kick members";
-    }
-  }
-
-  if (action === "BAN") {
-    if (!guild.members.me.permissions.has("BanMembers")) {
-      return "I do not have permission to ban members";
-    }
-  }
-
-  settings.max_warn.action = action;
   settings.automod.action = action;
   await settings.save();
   await syncNativeAutomod(guild, settings).catch(() => {});
-  return `Configuration saved! Warning action (automod + manual warns) is set to ${action}`;
+  return `Configuration saved! Automod ladder: ${limit} strikes → ${WarnSystem.formatRule(result.rule)}`;
+}
+
+async function setAction(settings, guild, action) {
+  const normalized = String(action || "").toUpperCase();
+  if (!WarnSystem.ACTIONS[normalized]) {
+    return `Not a valid action. Action can be ${WarnSystem.ACTION_NAMES.join("/")}`;
+  }
+
+  const ladder = WarnSystem.getLadder(settings, "automod");
+  const currentLimit = Number(settings.automod?.strikes ?? 0);
+  const existing = ladder.find((rule) => rule.limit === currentLimit) || ladder[ladder.length - 1] || null;
+  const limit = Number(existing?.limit ?? settings.automod?.strikes ?? 10);
+  const result = WarnSystem.upsertRule(guild, settings, "automod", {
+    limit,
+    action: normalized,
+    duration: existing?.action === normalized ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
+
+  settings.automod.strikes = limit;
+  settings.automod.action = normalized;
+  await settings.save();
+  await syncNativeAutomod(guild, settings).catch(() => {});
+  return `Configuration saved! Automod ladder action at ${limit} strikes is set to ${normalized}`;
 }
 
 async function setDebug(settings, input) {

@@ -4,6 +4,7 @@ const {
   AutoModerationRuleKeywordPresetType,
   AutoModerationRuleTriggerType,
 } = require("discord.js");
+const WarnSystem = require("@helpers/WarnSystem");
 
 const RULE_PREFIX = "System 128 · ";
 const NATIVE_TIMEOUT_SECONDS = 24 * 60 * 60;
@@ -64,7 +65,17 @@ const normalizeSignature = (rule) => {
  */
 function buildDesiredRules(settings, guild) {
   const automod = settings.automod || {};
-  const sharedAction = String(settings.max_warn?.action || automod.action || "TIMEOUT").toUpperCase();
+  // Derive native timeout behavior from the automod ladder (any TIMEOUT rule, or the
+  // final rule's action) rather than the deprecated max_warn/automod.action fields.
+  // Native Discord AutoMod actions run immediately when triggered and do NOT increment
+  // the bot's automod strike counter (see plan §9 for optional native event counting).
+  const ladder = WarnSystem.getLadder(settings, "automod");
+  const lastRule = ladder.length ? ladder[ladder.length - 1] : null;
+  const sharedAction = String(
+    ladder.some((rule) => String(rule.action).toUpperCase() === "TIMEOUT")
+      ? "TIMEOUT"
+      : lastRule?.action || automod.action || "TIMEOUT"
+  ).toUpperCase();
   const alertChannelId = settings.modlog_channel && guild.channels.cache.has(settings.modlog_channel)
     ? settings.modlog_channel
     : null;

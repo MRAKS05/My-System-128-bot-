@@ -1,7 +1,9 @@
 const { ApplicationCommandOptionType } = require("discord.js");
 const { getWarningLogs, removeWarningLog } = require("@schemas/ModLog");
 const { getMember } = require("@schemas/Member");
+const { getSettings } = require("@schemas/Guild");
 const { getModResponseEmbed } = require("@helpers/ModResponses");
+const WarnSystem = require("@helpers/WarnSystem");
 
 /**
  * @type {import("@structures/Command")}
@@ -80,14 +82,16 @@ async function unwarn(guildId, target, number, moderator) {
   const warning = warnings[index];
   await removeWarningLog(guildId, target.id, warning._id);
 
+  const settings = await getSettings(target.guild);
   const memberDb = await getMember(guildId, target.id);
-  memberDb.warnings = Math.max(0, memberDb.warnings - 1);
+  memberDb.manual_warnings = Math.max(0, Number(memberDb.manual_warnings || 0) - 1);
+  WarnSystem.syncProgressMarker(memberDb, "manual", settings);
   await memberDb.save();
 
   return getModResponseEmbed("unwarn", {
     target: target.user.username,
     moderator,
     reason: warning.reason || "No reason provided",
-    extras: [{ name: "REMAINING", value: String(warnings.length - 1) }],
+    extras: [{ name: "REMAINING", value: String(memberDb.manual_warnings) }],
   });
 }

@@ -1,12 +1,14 @@
 const { ApplicationCommandOptionType } = require("discord.js");
-const { syncNativeAutomod } = require("@helpers/NativeAutomod");
+const WarnSystem = require("@helpers/WarnSystem");
+
+const ACTION_CHOICES = WarnSystem.getActionChoices();
 
 /**
  * @type {import("@structures/Command")}
  */
 module.exports = {
   name: "maxwarn",
-  description: "set max warnings configuration",
+  description: "set manual warning ladder configuration",
   category: "ADMIN",
   userPermissions: ["ManageGuild"],
   command: {
@@ -15,11 +17,11 @@ module.exports = {
     subcommands: [
       {
         trigger: "limit <number>",
-        description: "set max warnings a member can receive before taking an action",
+        description: "set the manual warning limit (edits the manual ladder final rule)",
       },
       {
-        trigger: "action <timeout|kick|ban>",
-        description: "set action to performed after receiving maximum warnings",
+        trigger: "action <action>",
+        description: "set the action for the manual warning limit (edits the manual ladder)",
       },
     ],
   },
@@ -29,12 +31,12 @@ module.exports = {
     options: [
       {
         name: "limit",
-        description: "set max warnings a member can receive before taking an action",
+        description: "set the manual warning limit (edits the manual ladder final rule)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "amount",
-            description: "max number of strikes",
+            description: "max number of warnings",
             type: ApplicationCommandOptionType.Integer,
             required: true,
             minValue: 1,
@@ -44,7 +46,7 @@ module.exports = {
       },
       {
         name: "action",
-        description: "set action to performed after receiving maximum warnings",
+        description: "set the action for the manual warning limit (edits the manual ladder)",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -52,20 +54,7 @@ module.exports = {
             description: "action to perform",
             type: ApplicationCommandOptionType.String,
             required: true,
-            choices: [
-              {
-                name: "TIMEOUT",
-                value: "TIMEOUT",
-              },
-              {
-                name: "KICK",
-                value: "KICK",
-              },
-              {
-                name: "BAN",
-                value: "BAN",
-              },
-            ],
+            choices: ACTION_CHOICES,
           },
         ],
       },
@@ -80,13 +69,14 @@ module.exports = {
     if (input === "limit") {
       const max = parseInt(args[1]);
       if (isNaN(max) || max < 1) return message.safeReply("Max Warnings must be a valid number greater than 0");
-      response = await setLimit(max, data.settings);
+      response = await setLimit(message.guild, max, data.settings);
     }
 
     if (input === "action") {
       const action = args[1]?.toUpperCase();
-      if (!action || !["TIMEOUT", "KICK", "BAN"].includes(action))
-        return message.safeReply("Not a valid action. Action can be `Timeout`/`Kick`/`Ban`");
+      if (!action || !WarnSystem.ACTIONS[action]) {
+        return message.safeReply(`Not a valid action. Action can be ${WarnSystem.ACTION_NAMES.join("/")}`);
+      }
       response = await setAction(message.guild, action, data.settings);
     }
 
@@ -98,7 +88,7 @@ module.exports = {
 
     let response;
     if (sub === "limit") {
-      response = await setLimit(interaction.options.getInteger("amount"), data.settings);
+      response = await setLimit(interaction.guild, interaction.options.getInteger("amount"), data.settings);
     }
 
     if (sub === "action") {
@@ -109,38 +99,47 @@ module.exports = {
   },
 };
 
-async function setLimit(limit, settings) {
+async function setLimit(guild, limit, settings) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
     return "Max Warnings must be a valid number between 1 and 1000";
   }
+
+  const manual = WarnSystem.getLadder(settings, "manual");
+  const oldLimit = Number(settings.max_warn?.limit ?? 0);
+  const existing = manual.find((rule) => rule.limit === oldLimit);
+  const action = String(existing?.action || settings.max_warn?.action || "TIMEOUT").toUpperCase();
+  const result = WarnSystem.upsertRule(guild, settings, "manual", {
+    limit,
+    action,
+    duration: existing?.action === action ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
+
+  if (existing && existing.limit !== limit) WarnSystem.removeRule(settings, "manual", existing.limit);
   settings.max_warn.limit = limit;
-  settings.automod.strikes = limit;
+  settings.max_warn.action = action;
   await settings.save();
-  return `Configuration saved! Warning limit (manual warns + automod) is set to ${limit}`;
+  return `Configuration saved! Manual warning ladder: ${limit} → ${WarnSystem.formatRule(result.rule)}`;
 }
 
 async function setAction(guild, action, settings) {
-  if (action === "TIMEOUT") {
-    if (!guild.members.me.permissions.has("ModerateMembers")) {
-      return "I do not have permission to timeout members";
-    }
+  const normalized = String(action || "").toUpperCase();
+  if (!WarnSystem.ACTIONS[normalized]) {
+    return `Not a valid action. Action can be ${WarnSystem.ACTION_NAMES.join("/")}`;
   }
 
-  if (action === "KICK") {
-    if (!guild.members.me.permissions.has("KickMembers")) {
-      return "I do not have permission to kick members";
-    }
-  }
+  const manual = WarnSystem.getLadder(settings, "manual");
+  const limit = Number(settings.max_warn?.limit ?? (manual.length ? manual[manual.length - 1].limit : 10));
+  const existing = manual.find((rule) => rule.limit === limit);
+  const result = WarnSystem.upsertRule(guild, settings, "manual", {
+    limit,
+    action: normalized,
+    duration: existing?.action === normalized ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
 
-  if (action === "BAN") {
-    if (!guild.members.me.permissions.has("BanMembers")) {
-      return "I do not have permission to ban members";
-    }
-  }
-
-  settings.max_warn.action = action;
-  settings.automod.action = action;
+  settings.max_warn.limit = limit;
+  settings.max_warn.action = normalized;
   await settings.save();
-  await syncNativeAutomod(guild, settings).catch(() => {});
-  return `Configuration saved! Warning action (manual warns + automod) is set to ${action}`;
+  return `Configuration saved! Manual warning action at ${limit} warnings is set to ${normalized}`;
 }

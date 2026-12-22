@@ -1,17 +1,17 @@
 const { ApplicationCommandOptionType, EmbedBuilder, ChannelType } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
-const { parseDuration } = require("@helpers/duration");
 const { getModRoles } = require("@helpers/ModRoles");
 const { getSetup } = require("@schemas/ColorRoleSetup");
+const WarnSystem = require("@helpers/WarnSystem");
 
-const ACTIONS = ["TIMEOUT", "KICK", "BAN"];
+const ACTION_CHOICES = WarnSystem.getActionChoices();
+const POOL_CHOICES = WarnSystem.POOL_NAMES.map((pool) => ({ name: pool, value: pool }));
 const LOCKABLE_CHANNEL_TYPES = [
   ChannelType.GuildText,
   ChannelType.GuildAnnouncement,
   ChannelType.GuildForum,
   ChannelType.GuildMedia,
 ].filter(Boolean);
-const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 
 /**
  * @type {import("@structures/Command")}
@@ -29,15 +29,21 @@ module.exports = {
       { trigger: "status", description: "show the current moderation setup" },
       { trigger: "modrole add|remove <role>", description: "manage roles that can use moderation commands" },
       { trigger: "modrole list", description: "list moderator roles" },
-      { trigger: "warn limit <number>", description: "set max warnings before a punishment is applied" },
-      { trigger: "warn action <timeout|kick|ban>", description: "set punishment applied at max warnings" },
       {
-        trigger: "punishment add <warnings> <timeout|kick|ban> [duration]",
-        description: "add or update a warning escalation punishment",
+        trigger: "warn limit <number>",
+        description: "compatibility: set the manual ladder rule at this warning count",
       },
-      { trigger: "punishment remove <warnings>", description: "remove a warning escalation punishment" },
-      { trigger: "punishment list", description: "list warning escalation punishments" },
-      { trigger: "punishment clear", description: "clear custom warning escalation punishments" },
+      {
+        trigger: "warn action <action>",
+        description: "compatibility: set the action for the manual ladder at the current limit",
+      },
+      {
+        trigger: "punishment add <manual|automod> <warnings> <action> [duration]",
+        description: "add or update a pool escalation punishment",
+      },
+      { trigger: "punishment remove <manual|automod> <warnings>", description: "remove a pool escalation punishment" },
+      { trigger: "punishment list [manual|automod]", description: "list pool escalation punishments" },
+      { trigger: "punishment clear <manual|automod>", description: "clear a pool escalation ladder" },
       { trigger: "banish <role|off>", description: "set the role assigned to banished members" },
       { trigger: "immunity role add|remove <role>", description: "manage roles immune to lockdown" },
       { trigger: "immunity role list", description: "list lockdown-immune roles" },
@@ -87,12 +93,12 @@ module.exports = {
       },
       {
         name: "warn-limit",
-        description: "set max warnings before a punishment is applied",
+        description: "compatibility: set the manual ladder rule at this warning count",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "amount",
-            description: "max number of warnings",
+            description: "number of warnings for the manual rule",
             type: ApplicationCommandOptionType.Integer,
             required: true,
           },
@@ -100,7 +106,7 @@ module.exports = {
       },
       {
         name: "warn-action",
-        description: "set punishment applied at max warnings",
+        description: "compatibility: set the manual ladder action at the current limit",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -108,31 +114,39 @@ module.exports = {
             description: "action to perform",
             type: ApplicationCommandOptionType.String,
             required: true,
-            choices: ACTIONS.map((action) => ({ name: action, value: action })),
+            choices: ACTION_CHOICES,
           },
         ],
       },
       {
         name: "punishment-add",
-        description: "add or update a warning escalation punishment",
+        description: "add or update a pool escalation punishment",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
+            name: "pool",
+            description: "warning pool (manual warnings or automod strikes)",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: POOL_CHOICES,
+          },
+          {
             name: "warnings",
-            description: "number of warnings that triggers this punishment",
+            description: "number of warnings/strikes that triggers this punishment",
             type: ApplicationCommandOptionType.Integer,
             required: true,
+            minValue: 1,
           },
           {
             name: "action",
             description: "action to perform",
             type: ApplicationCommandOptionType.String,
             required: true,
-            choices: ACTIONS.map((action) => ({ name: action, value: action })),
+            choices: ACTION_CHOICES,
           },
           {
             name: "duration",
-            description: "timeout duration e.g. 10m, 1h (TIMEOUT only, default 1h)",
+            description: "TIMEOUT/TEMPBAN duration e.g. 15m, 1d (defaults 1h / 1d)",
             type: ApplicationCommandOptionType.String,
             required: false,
           },
@@ -140,12 +154,19 @@ module.exports = {
       },
       {
         name: "punishment-remove",
-        description: "remove a warning escalation punishment",
+        description: "remove a pool escalation punishment",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
+            name: "pool",
+            description: "warning pool",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: POOL_CHOICES,
+          },
+          {
             name: "warnings",
-            description: "number of warnings of the punishment to remove",
+            description: "number of warnings/strikes of the punishment to remove",
             type: ApplicationCommandOptionType.Integer,
             required: true,
           },
@@ -153,13 +174,31 @@ module.exports = {
       },
       {
         name: "punishment-list",
-        description: "list warning escalation punishments",
+        description: "list pool escalation punishments",
         type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "pool",
+            description: "warning pool (default: both)",
+            type: ApplicationCommandOptionType.String,
+            required: false,
+            choices: POOL_CHOICES,
+          },
+        ],
       },
       {
         name: "punishment-clear",
-        description: "clear custom warning escalation punishments",
+        description: "clear a pool escalation ladder",
         type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "pool",
+            description: "warning pool",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            choices: POOL_CHOICES,
+          },
+        ],
       },
       {
         name: "banish-set",
@@ -273,18 +312,30 @@ module.exports = {
       } else if (action === "action") {
         response = await setWarnAction(message.guild, settings, args[2]);
       } else {
-        response = "Invalid usage. Use `setup warn <limit <number>|action <timeout|kick|ban>>`";
+        response = `Invalid usage. Use \`setup warn <limit <number>|action <${WarnSystem.ACTION_NAMES.join("|")}>>\``;
       }
     } else if (group === "punishment") {
       const action = (args[1] || "").toLowerCase();
       if (action === "add") {
-        response = await addPunishment(message.guild, settings, args[2], args[3], args[4]);
+        const parsed = parsePoolArgs(args.slice(2));
+        response = await addPunishment(
+          message.guild,
+          settings,
+          parsed.pool,
+          parsed.rest[0],
+          parsed.rest[1],
+          parsed.rest[2]
+        );
       } else if (action === "remove") {
-        response = await removePunishment(settings, args[2]);
+        const parsed = parsePoolArgs(args.slice(2));
+        response = await removePunishment(settings, parsed.pool, parsed.rest[0]);
       } else if (action === "list") {
-        response = listPunishments(settings);
+        const poolArg = (args[2] || "").toLowerCase();
+        const pool = WarnSystem.POOL_NAMES.includes(poolArg) ? poolArg : undefined;
+        response = listPunishments(settings, pool);
       } else if (action === "clear") {
-        response = await clearPunishments(settings);
+        const parsed = parsePoolArgs(args.slice(2));
+        response = await clearPunishments(settings, parsed.pool);
       } else {
         response = "Invalid usage. Use `setup punishment <add|remove|list|clear>`";
       }
@@ -352,16 +403,21 @@ module.exports = {
       response = await addPunishment(
         interaction.guild,
         settings,
+        interaction.options.getString("pool"),
         interaction.options.getInteger("warnings"),
         interaction.options.getString("action"),
-        interaction.options.getString("duration")
+        interaction.options.getString("duration") || undefined
       );
     } else if (sub === "punishment-remove") {
-      response = await removePunishment(settings, interaction.options.getInteger("warnings"));
+      response = await removePunishment(
+        settings,
+        interaction.options.getString("pool"),
+        interaction.options.getInteger("warnings")
+      );
     } else if (sub === "punishment-list") {
-      response = listPunishments(settings);
+      response = listPunishments(settings, interaction.options.getString("pool") || undefined);
     } else if (sub === "punishment-clear") {
-      response = await clearPunishments(settings);
+      response = await clearPunishments(settings, interaction.options.getString("pool"));
     } else if (sub === "banish-set") {
       const role = interaction.options.getRole("role");
       response = await setBanishRole(interaction.guild, settings, role);
@@ -404,8 +460,8 @@ async function showStatus(guild, settings) {
     : "None (Discord permissions only)";
 
   const modlog = settings.modlog_channel ? `<#${settings.modlog_channel}>` : "Disabled";
-  const warnLine = `${settings.max_warn?.limit ?? 10} warnings → ${settings.max_warn?.action ?? "TIMEOUT"}`;
-  const escalationText = formatRules(settings.warn_escalation);
+  const manualLadderText = WarnSystem.formatLadder(WarnSystem.getLadder(settings, "manual"));
+  const automodLadderText = WarnSystem.formatLadder(WarnSystem.getLadder(settings, "automod"));
   const banishRole = settings.banish_role ? guild.roles.cache.get(settings.banish_role) : null;
   const banishText = settings.banish_role
     ? banishRole
@@ -430,12 +486,12 @@ async function showStatus(guild, settings) {
     .addFields(
       { name: "Moderator Roles", value: modRoleText.slice(0, 1024) },
       { name: "Mod Log Channel", value: modlog, inline: true },
-      { name: "Max Warnings", value: warnLine, inline: true },
       { name: "Banish Role", value: banishText, inline: true },
+      { name: "Manual Warning Ladder", value: manualLadderText.slice(0, 1024) },
+      { name: "Automod Strike Ladder", value: automodLadderText.slice(0, 1024) },
       { name: "Lockdown Immune Roles", value: formatImmunityList(guild, settings, "role").slice(0, 1024) },
       { name: "Lockdown Immune Channels", value: formatImmunityList(guild, settings, "channel").slice(0, 1024) },
       { name: "Colour Roles", value: colorRolesText.slice(0, 1024) },
-      { name: "Warn Escalation", value: escalationText.slice(0, 1024) },
       { name: "Channel Auto-Delete", value: autoDeleteText.slice(0, 1024) }
     )
     .setFooter({ text: "Use /setup or s!setup to change these settings" });
@@ -556,118 +612,106 @@ async function setBanishRole(guild, settings, role) {
     : "`SYSTEM 128 // BANISH ROLE CLEARED` — banish command is now disabled until a role is set.";
 }
 
+function parsePoolArgs(tokens) {
+  const first = (tokens[0] || "").toLowerCase();
+  if (WarnSystem.POOL_NAMES.includes(first)) return { pool: first, rest: tokens.slice(1) };
+  // Backward-compatible prefix syntax: omit pool to target the manual ladder.
+  return { pool: "manual", rest: tokens };
+}
+
 async function setWarnLimit(guild, settings, limit) {
   if (!Number.isInteger(limit) || limit < 1) return "Max warnings must be a valid number greater than 0.";
+  const manual = WarnSystem.getLadder(settings, "manual");
+  const oldLimit = Number(settings.max_warn?.limit ?? 0);
+  const existing = manual.find((rule) => rule.limit === oldLimit);
+  const action = String(existing?.action || settings.max_warn?.action || "TIMEOUT").toUpperCase();
+  const result = WarnSystem.upsertRule(guild, settings, "manual", {
+    limit,
+    action,
+    duration: existing?.action === action ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
+
+  if (existing && existing.limit !== limit) WarnSystem.removeRule(settings, "manual", existing.limit);
   settings.max_warn.limit = limit;
-  settings.automod.strikes = limit;
+  settings.max_warn.action = action;
   await settings.save();
-  return `Configuration saved! Warning limit (manual warns + automod) is set to ${limit} (action: ${settings.max_warn.action}).`;
+  return `Configuration saved! Manual warning ladder now has ${limit} → ${WarnSystem.formatRule(result.rule)}.`;
 }
 
 async function setWarnAction(guild, settings, action) {
   const normalized = String(action || "").toUpperCase();
-  if (!ACTIONS.includes(normalized)) {
-    return "Not a valid action. Action can be `Timeout`/`Kick`/`Ban`.";
+  if (!WarnSystem.ACTIONS[normalized]) {
+    return `Not a valid action. Action can be ${WarnSystem.ACTION_NAMES.join("/")}.`;
   }
 
-  const permError = checkBotActionPermission(guild, normalized);
-  if (permError) return permError;
+  const manual = WarnSystem.getLadder(settings, "manual");
+  const limit = Number(
+    settings.max_warn?.limit ?? (manual.length ? manual[manual.length - 1].limit : 10)
+  );
+  const existing = manual.find((rule) => rule.limit === limit);
+  const result = WarnSystem.upsertRule(guild, settings, "manual", {
+    limit,
+    action: normalized,
+    duration: existing?.action === normalized ? existing.duration : undefined,
+  });
+  if (!result.ok) return result.error;
 
+  settings.max_warn.limit = limit;
   settings.max_warn.action = normalized;
-  settings.automod.action = normalized;
   await settings.save();
-  await syncNativeAutomod(guild, settings).catch(() => {});
-  return `Configuration saved! Action at max warnings (manual warns + automod) is set to ${normalized}.`;
+  return `Configuration saved! Manual warning action at ${limit} warnings is set to ${normalized}.`;
 }
 
-async function addPunishment(guild, settings, warnings, action, durationInput) {
+async function addPunishment(guild, settings, pool, warnings, action, durationInput) {
+  const normalizedPool = String(pool || "").toLowerCase();
+  if (!WarnSystem.POOL_NAMES.includes(normalizedPool)) {
+    return "Pool must be `manual` or `automod`.";
+  }
   const limit = Number(warnings);
-  if (!Number.isInteger(limit) || limit < 1) return "Warnings count must be a valid number greater than 0.";
+  const result = WarnSystem.upsertRule(guild, settings, normalizedPool, {
+    limit,
+    action,
+    duration: durationInput,
+  });
+  if (!result.ok) return result.error;
 
-  const normalized = String(action || "").toUpperCase();
-  if (!ACTIONS.includes(normalized)) {
-    return "Not a valid action. Action can be `Timeout`/`Kick`/`Ban`.";
-  }
-
-  let duration = null;
-  if (normalized === "TIMEOUT") {
-    const input = durationInput || "1h";
-    if (!parseDuration(input)) return "Invalid duration. Example: `30m`, `1h`, `1d`.";
-    duration = String(input).trim().toLowerCase();
-  }
-
-  const permError = checkBotActionPermission(guild, normalized);
-  if (permError) return permError;
-
-  const rules = Array.isArray(settings.warn_escalation) ? [...settings.warn_escalation] : [];
-  const index = rules.findIndex((rule) => Number(rule.limit) === limit);
-  const rule = { limit, action: normalized };
-  if (duration) rule.duration = duration;
-
-  if (index >= 0) rules[index] = rule;
-  else rules.push(rule);
-  rules.sort((a, b) => Number(a.limit) - Number(b.limit));
-
-  settings.warn_escalation = rules;
   await settings.save();
-  return `Punishment saved: at ${limit} warnings → ${normalized}${duration ? ` (${duration})` : ""}.`;
+  const unit = WarnSystem.POOLS[normalizedPool].unit;
+  return `Punishment saved (${normalizedPool}): at ${limit} ${unit}${limit === 1 ? "" : "s"} → ${WarnSystem.formatRule(
+    result.rule
+  )}.`;
 }
 
-async function removePunishment(settings, warnings) {
+async function removePunishment(settings, pool, warnings) {
+  const normalizedPool = String(pool || "").toLowerCase();
+  if (!WarnSystem.POOL_NAMES.includes(normalizedPool)) {
+    return "Pool must be `manual` or `automod`.";
+  }
   const limit = Number(warnings);
-  if (!Number.isInteger(limit) || limit < 1) return "Warnings count must be a valid number greater than 0.";
+  const result = WarnSystem.removeRule(settings, normalizedPool, limit);
+  if (!result.ok) return result.error;
 
-  const rules = Array.isArray(settings.warn_escalation) ? settings.warn_escalation : [];
-  const filtered = rules.filter((rule) => Number(rule.limit) !== limit);
-  if (filtered.length === rules.length) return `No custom punishment configured for ${limit} warnings.`;
-
-  settings.warn_escalation = filtered;
   await settings.save();
-  return `Removed custom punishment for ${limit} warnings.`;
+  return `Removed ${normalizedPool} punishment for ${limit} ${WarnSystem.POOLS[normalizedPool].unit}s.`;
 }
 
-async function clearPunishments(settings) {
-  const rules = Array.isArray(settings.warn_escalation) ? settings.warn_escalation : [];
-  if (rules.length === 0) return "No custom escalation punishments are configured.";
-  settings.warn_escalation = [];
+async function clearPunishments(settings, pool) {
+  const normalizedPool = String(pool || "").toLowerCase();
+  if (!WarnSystem.POOL_NAMES.includes(normalizedPool)) {
+    return "Pool must be `manual` or `automod`.";
+  }
+  const result = WarnSystem.clearRules(settings, normalizedPool);
+  if (!result.ok) return result.error;
   await settings.save();
-  return "Cleared custom escalation punishments. The shared max-warn limit/action will apply.";
+  return `Cleared the ${normalizedPool} escalation ladder.`;
 }
 
-function formatRules(rules) {
-  if (!Array.isArray(rules) || rules.length === 0) {
-    return "None — the shared max-warn limit/action applies.";
-  }
-  return rules.map((rule) => formatRule(rule, false)).join("\n");
-}
-
-function formatRule(rule, isDefault) {
-  const duration = rule.action === "TIMEOUT" ? ` (${rule.duration || "1h"})` : "";
-  return `${rule.limit} → ${rule.action}${duration}${isDefault ? " (default)" : ""}`;
-}
-
-function listPunishments(settings) {
-  const rules = Array.isArray(settings.warn_escalation) ? settings.warn_escalation : [];
-  const isCustom = rules.length > 0;
-  const header = isCustom
-    ? "**Custom warning escalation punishments:**"
-    : "**Custom warning escalation punishments:**";
-  const hint = isCustom
-    ? "\n> The shared `maxwarn` limit/action also applies once the warning limit is reached."
-    : "\n> No custom rules set — the shared `maxwarn` limit/action applies to manual warns and automod.";
-  return `${header}\n${formatRules(rules)}${hint}`;
-}
-
-function checkBotActionPermission(guild, action) {
-  const me = guild.members.me;
-  if (action === "TIMEOUT" && !me.permissions.has("ModerateMembers")) {
-    return "I do not have permission to timeout members.";
-  }
-  if (action === "KICK" && !me.permissions.has("KickMembers")) {
-    return "I do not have permission to kick members.";
-  }
-  if (action === "BAN" && !me.permissions.has("BanMembers")) {
-    return "I do not have permission to ban members.";
-  }
-  return null;
+function listPunishments(settings, pool) {
+  const pools = pool && WarnSystem.POOL_NAMES.includes(pool) ? [pool] : WarnSystem.POOL_NAMES;
+  if (pool && !WarnSystem.POOL_NAMES.includes(pool)) return "Pool must be `manual` or `automod`.";
+  const sections = pools.map(
+    (key) => `**${key} ladder:**\n${WarnSystem.formatLadder(WarnSystem.getLadder(settings, key))}`
+  );
+  return sections.join("\n\n");
 }

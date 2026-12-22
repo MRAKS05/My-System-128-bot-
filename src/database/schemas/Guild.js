@@ -4,6 +4,7 @@ const FixedSizeMap = require("fixedsize-map");
 const { getUser } = require("./User");
 
 const cache = new FixedSizeMap(CACHE_SIZE.GUILDS);
+const ESCALATION_ACTIONS = ["TIMEOUT", "TEMPBAN", "KICK", "SOFTBAN", "BAN", "BANISH"];
 
 const Schema = new mongoose.Schema({
   _id: String,
@@ -38,7 +39,7 @@ const Schema = new mongoose.Schema({
     preset: String,
     debug: { type: Boolean, default: false },
     strikes: { type: Number, default: 10 },
-    action: { type: String, default: "TIMEOUT" },
+    action: { type: String, enum: ESCALATION_ACTIONS, default: "TIMEOUT" },
     wh_channels: { type: [String], default: [] },
     anti_attachments: { type: Boolean, default: false },
     anti_invites: { type: Boolean, default: false },
@@ -99,11 +100,24 @@ const Schema = new mongoose.Schema({
       },
     ],
   },
+  // New pool-specific ladders. `default: undefined` keeps legacy guild docs distinguishable
+  // so getSettings() can perform the one-time legacy migration on read.
+  // Defaults for fresh guilds are derived from legacy max_warn/automod defaults:
+  // manual: 10 → TIMEOUT (1h), automod: 10 → TIMEOUT (1h).
+  manual_escalation: {
+    type: [{ _id: false, limit: Number, action: String, duration: String }],
+    default: undefined,
+  },
+  automod_escalation: {
+    type: [{ _id: false, limit: Number, action: String, duration: String }],
+    default: undefined,
+  },
+  // Deprecated legacy ladder/limit fields (kept readable, mirrored by compatibility commands only).
   warn_escalation: [
     {
       _id: false,
       limit: Number,
-      action: { type: String, enum: ["TIMEOUT", "KICK", "BAN"] },
+      action: { type: String, enum: ESCALATION_ACTIONS },
       duration: String,
     },
   ],
@@ -161,10 +175,11 @@ const Schema = new mongoose.Schema({
       target: { type: String, enum: ["HUMANS", "BOTS", "BOTH"], default: "BOTH" },
     },
   ],
+  // Deprecated legacy max-warning fields (kept readable for compatibility).
   max_warn: {
     action: {
       type: String,
-      enum: ["TIMEOUT", "KICK", "BAN"],
+      enum: ESCALATION_ACTIONS,
       default: "TIMEOUT",
     },
     limit: { type: Number, default: 10 },
@@ -241,6 +256,8 @@ module.exports = {
     if (cached) return cached;
 
     let guildData = await Model.findById(guild.id);
+    let shouldSave = false;
+
     if (!guildData) {
       // save owner details
       guild
@@ -261,13 +278,18 @@ module.exports = {
           joinedAt: guild.joinedAt,
         },
       });
-
-      await guildData.save();
+      shouldSave = true;
     } else if (guildData.prefix !== PREFIX_COMMANDS.DEFAULT_PREFIX) {
       // this bot uses a fixed prefix - keep existing guild documents in sync
       guildData.prefix = PREFIX_COMMANDS.DEFAULT_PREFIX;
-      await guildData.save();
+      shouldSave = true;
     }
+
+    // One-time legacy ladder migration on read (warn_escalation/max_warn/automod.strikes/action).
+    const { normalizeGuildLadders } = require("@helpers/WarnSystem");
+    if (normalizeGuildLadders(guildData)) shouldSave = true;
+
+    if (shouldSave) await guildData.save();
     cache.add(guild.id, guildData);
     return guildData;
   },

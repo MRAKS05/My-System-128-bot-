@@ -2,6 +2,7 @@ const { ApplicationCommandOptionType, EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { formatSyncResult } = require("@helpers/NativeAutomod");
 const { applyAutomodPreset } = require("@helpers/AutomodPreset");
+const WarnSystem = require("@helpers/WarnSystem");
 
 /**
  * @type {import("@structures/Command")}
@@ -79,9 +80,7 @@ async function buildPresetResponse(guild, settings, profile) {
     `• Anti-raid: ${preset.raid.enabled ? `on (${preset.raid.joins} joins / ${preset.raid.window}s)` : "off"}`,
     `• Native presets: ${preset.native_presets.length ? preset.native_presets.join(", ") : "none"}`,
     "",
-    `Warning limit/action unchanged: **${settings.max_warn?.limit ?? 10} warnings → ${
-      settings.max_warn?.action ?? "TIMEOUT"
-    }**`,
+    `Automod ladder unchanged:\n${WarnSystem.formatLadder(WarnSystem.getLadder(settings, "automod"))}`,
   ];
   if (syncText) lines.push(syncText);
 

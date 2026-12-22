@@ -14,7 +14,12 @@ const Schema = new mongoose.Schema(
     guild_id: ReqString,
     member_id: ReqString,
     strikes: { type: Number, default: 0 },
+    // Deprecated legacy shared warning counter (kept only for lazy migration compatibility)
     warnings: { type: Number, default: 0 },
+    manual_warnings: { type: Number, default: 0 },
+    automod_warnings: { type: Number, default: 0 },
+    manual_escalation_applied: { type: Number, default: 0 },
+    automod_escalation_applied: { type: Number, default: 0 },
     afk: {
       reason: String,
       since: Date,
@@ -48,6 +53,38 @@ const Schema = new mongoose.Schema(
 
 const Model = mongoose.model("members", Schema);
 
+/**
+ * Reconstruct pool counters from existing logs for legacy documents that only
+ * had the shared `warnings` field. Runs before the member is cached.
+ * @param {object} member
+ * @param {number} legacyWarnings
+ */
+async function migrateLegacyWarnings(member, legacyWarnings) {
+  try {
+    const { getWarningLogs } = require("./ModLog");
+    const { getAutoModLogs } = require("./AutomodLogs");
+    const manualLogs = await getWarningLogs(member.guild_id, member.member_id).catch(() => []);
+    const automodLogs = await getAutoModLogs(member.guild_id, member.member_id).catch(() => []);
+    const manual = manualLogs.length;
+    const automod = automodLogs.reduce((sum, log) => sum + Number(log.strikes || 0), 0);
+
+    member.manual_warnings = manual > 0 || automod > 0 ? manual : legacyWarnings;
+    member.automod_warnings = automod;
+    member.manual_escalation_applied = 0;
+    member.automod_escalation_applied = 0;
+    // Zero legacy field so the one-time migration is idempotent even when counters are cleared later.
+    member.warnings = 0;
+    await member.save();
+  } catch (ex) {
+    try {
+      const { error } = require("@helpers/Logger");
+      error("migrateLegacyWarnings", ex);
+    } catch {
+      // ignore logging failures
+    }
+  }
+}
+
 module.exports = {
   getMember: async (guildId, memberId) => {
     const key = `${guildId}|${memberId}`;
@@ -59,6 +96,13 @@ module.exports = {
         guild_id: guildId,
         member_id: memberId,
       });
+    } else {
+      const legacyWarnings = Number(member.warnings || 0);
+      const manual = Number(member.manual_warnings || 0);
+      const automod = Number(member.automod_warnings || 0);
+      if (legacyWarnings > 0 && manual === 0 && automod === 0) {
+        await migrateLegacyWarnings(member, legacyWarnings);
+      }
     }
 
     cache.add(key, member);

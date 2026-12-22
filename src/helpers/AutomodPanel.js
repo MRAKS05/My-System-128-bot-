@@ -14,6 +14,13 @@ const { getSettings } = require("@schemas/Guild");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 const { applyAutomodPreset } = require("@helpers/AutomodPreset");
 const { resolveRoles, splitCommaList } = require("@helpers/AutomodParsing");
+const WarnSystem = require("@helpers/WarnSystem");
+
+const getAutomodLadder = (settings) => WarnSystem.getLadder(settings, "automod");
+const getLastAutomodRule = (settings) => {
+  const ladder = getAutomodLadder(settings);
+  return ladder.length ? ladder[ladder.length - 1] : null;
+};
 
 const TOGGLES = [
   { key: "anti_links", value: "links", label: "Anti-Links" },
@@ -29,8 +36,16 @@ const TOGGLES = [
 ];
 
 const EDITS = [
-  { value: "limit", label: "Warning limit", getValue: (s) => s.max_warn?.limit ?? s.automod.strikes ?? 10 },
-  { value: "action", label: "Warning action", getValue: (s) => s.max_warn?.action || s.automod.action || "TIMEOUT" },
+  {
+    value: "limit",
+    label: "Automod warning limit",
+    getValue: (s) => getLastAutomodRule(s)?.limit ?? s.automod.strikes ?? 10,
+  },
+  {
+    value: "action",
+    label: "Automod warning action",
+    getValue: (s) => getLastAutomodRule(s)?.action || s.automod.action || "TIMEOUT",
+  },
   { value: "max_lines", label: "Max lines per message", getValue: (s) => s.automod.max_lines || 0 },
   { value: "max_mentions", label: "Max user mentions", getValue: (s) => s.automod.max_mentions || 0 },
   { value: "max_role_mentions", label: "Max role mentions", getValue: (s) => s.automod.max_role_mentions || 0 },
@@ -49,8 +64,8 @@ const EDITS = [
 ];
 
 const EDIT_MODALS = {
-  limit: { title: "Warning limit", label: "Maximum warnings before action (1-1000)" },
-  action: { title: "Warning action", label: "TIMEOUT, KICK or BAN" },
+  limit: { title: "Automod warning limit", label: "Automod warnings/strikes before action (1-1000)" },
+  action: { title: "Automod warning action", label: "TIMEOUT, TEMPBAN, KICK, SOFTBAN, BAN or BANISH" },
   max_lines: { title: "Max lines", label: "Max lines per message (0 disables, 0-100)" },
   max_mentions: { title: "Max user mentions", label: "Max user mentions (0 disables, 0-50)" },
   max_role_mentions: { title: "Max role mentions", label: "Max role mentions (0 disables, 0-50)" },
@@ -68,8 +83,11 @@ function buildStatusEmbed(settings, guild) {
   const logChannel = settings.modlog_channel
     ? guild.channels.cache.get(settings.modlog_channel)?.toString() || `<#${settings.modlog_channel}> (missing)`
     : "Not configured";
-  const warnLimit = settings.max_warn?.limit ?? automod.strikes ?? 10;
-  const warnAction = settings.max_warn?.action || automod.action || "TIMEOUT";
+  const automodLadder = getAutomodLadder(settings);
+  const manualLadder = WarnSystem.getLadder(settings, "manual");
+  const lastAutomodRule = automodLadder.length ? automodLadder[automodLadder.length - 1] : null;
+  const warnLimit = lastAutomodRule?.limit ?? automod.strikes ?? 10;
+  const warnAction = lastAutomodRule?.action || automod.action || "TIMEOUT";
   const allowedCount = (automod.allowed_links || []).length;
   const nativePresets = automod.native_presets?.length
     ? automod.native_presets.join(", ").slice(0, 300)
@@ -91,7 +109,7 @@ function buildStatusEmbed(settings, guild) {
   ].join("\n");
 
   const limits = [
-    `Warn **${warnLimit}** → **${warnAction}**`,
+    `Final **${warnLimit}** → **${warnAction}**`,
     `Lines **${off(automod.max_lines)}**`,
     `Mentions **${off(automod.max_mentions)}** / **${off(automod.max_role_mentions)}**`,
     `Mass ping **${automod.anti_massmention > 0 ? `${automod.anti_massmention}+` : "Off"}**`,
@@ -136,6 +154,16 @@ function buildStatusEmbed(settings, guild) {
       { name: "🛡️ Protection", value: protection, inline: true },
       { name: "⚡ Limits", value: limits, inline: true },
       { name: "🔗 Link policy", value: linkPolicy, inline: true },
+      {
+        name: "🎯 Automod ladder",
+        value: WarnSystem.formatLadder(automodLadder).slice(0, 1024),
+        inline: false,
+      },
+      {
+        name: "📜 Manual ladder",
+        value: WarnSystem.formatLadder(manualLadder).slice(0, 1024),
+        inline: false,
+      },
       { name: "🧩 Access", value: access, inline: true },
       { name: "⏱️ Raid & age", value: raidAge, inline: true },
       {
@@ -241,25 +269,38 @@ function applyEdit(settings, guild, key, raw) {
   if (key === "limit") {
     const limit = parseInteger(raw, 1, 1000);
     if (limit === null) return "Warning limit must be a number between 1 and 1000.";
-    settings.max_warn.limit = limit;
+    const ladder = getAutomodLadder(settings);
+    const currentLimit = Number(automod.strikes ?? 0);
+    const existing = ladder.find((rule) => rule.limit === currentLimit) || ladder[ladder.length - 1] || null;
+    const action = String(existing?.action || automod.action || "TIMEOUT").toUpperCase();
+    const result = WarnSystem.upsertRule(guild, settings, "automod", {
+      limit,
+      action,
+      duration: existing?.action === action ? existing.duration : undefined,
+    });
+    if (!result.ok) return result.error;
+    if (existing && existing.limit !== limit) WarnSystem.removeRule(settings, "automod", existing.limit);
     automod.strikes = limit;
+    automod.action = action;
     return null;
   }
 
   if (key === "action") {
     const action = raw.toUpperCase();
-    if (!["TIMEOUT", "KICK", "BAN"].includes(action)) return "Action must be `TIMEOUT`, `KICK` or `BAN`.";
-    const me = guild.members.me;
-    if (action === "TIMEOUT" && !me?.permissions.has("ModerateMembers")) {
-      return "I do not have permission to timeout members.";
+    if (!WarnSystem.ACTIONS[action]) {
+      return `Action must be one of ${WarnSystem.ACTION_NAMES.join(", ")}.`;
     }
-    if (action === "KICK" && !me?.permissions.has("KickMembers")) {
-      return "I do not have permission to kick members.";
-    }
-    if (action === "BAN" && !me?.permissions.has("BanMembers")) {
-      return "I do not have permission to ban members.";
-    }
-    settings.max_warn.action = action;
+    const ladder = getAutomodLadder(settings);
+    const currentLimit = Number(automod.strikes ?? 0);
+    const existing = ladder.find((rule) => rule.limit === currentLimit) || ladder[ladder.length - 1] || null;
+    const limit = Number(existing?.limit ?? automod.strikes ?? 10);
+    const result = WarnSystem.upsertRule(guild, settings, "automod", {
+      limit,
+      action,
+      duration: existing?.action === action ? existing.duration : undefined,
+    });
+    if (!result.ok) return result.error;
+    automod.strikes = limit;
     automod.action = action;
     return null;
   }

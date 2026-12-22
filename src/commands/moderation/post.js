@@ -369,7 +369,7 @@ async function warnPostAuthor(thread, member, reason) {
   const target = await thread.guild.members.fetch(thread.ownerId).catch(() => null);
   if (!target) return ForumPosts.systemLine("WARN FAILED", "the author is no longer in this server.");
   const response = await warnTarget(member, target, reason || "Forum post warning");
-  if (response === true) return ForumPosts.systemLine("WARNING LOGGED", `warned <@${target.id}>.`);
+  if (response === true || response?.ok) return ForumPosts.systemLine("WARNING LOGGED", `warned <@${target.id}>.`);
   if (response === "MEMBER_PERM") return ForumPosts.systemLine("WARN FAILED", `you cannot warn ${target.user.username}.`);
   if (response === "BOT_PERM") return ForumPosts.systemLine("WARN FAILED", `I cannot warn ${target.user.username}.`);
   return ForumPosts.systemLine("WARN FAILED", `could not warn ${target.user.username}.`);

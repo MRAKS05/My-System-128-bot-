@@ -1,5 +1,6 @@
 const { warnTarget } = require("@helpers/ModUtils");
 const { getModResponseEmbed } = require("@helpers/ModResponses");
+const WarnSystem = require("@helpers/WarnSystem");
 const { ApplicationCommandOptionType } = require("discord.js");
 
 /**
@@ -53,8 +54,30 @@ module.exports = {
 
 async function warn(issuer, target, reason) {
   const response = await warnTarget(issuer, target, reason);
-  if (typeof response === "boolean")
-    return getModResponseEmbed("warn", { target: target.user.username, moderator: issuer.user.tag, reason });
+  if (typeof response === "boolean" || response?.ok) {
+    const extras = [];
+    const result = response?.result;
+    if (result) {
+      extras.push({ name: "Manual Warnings", value: String(result.total) });
+      extras.push({ name: "Next Punishment", value: WarnSystem.formatNext(result.next, "manual") });
+      if (result.applied) {
+        extras.push({
+          name: "Escalation",
+          value: result.applied.ok
+            ? `${WarnSystem.formatRule(result.applied)} — applied`
+            : `${WarnSystem.formatRule(result.applied)} — failed: ${
+                result.applied.message || WarnSystem.describeFailure(result.applied.status)
+              }`,
+        });
+      }
+    }
+    return getModResponseEmbed("warn", {
+      target: target.user.username,
+      moderator: issuer.user.tag,
+      reason,
+      extras,
+    });
+  }
   if (response === "BOT_PERM") return `I do not have permission to warn ${target.user.username}`;
   else if (response === "MEMBER_PERM") return `You do not have permission to warn ${target.user.username}`;
   else return `Failed to warn ${target.user.username}`;

@@ -9,12 +9,12 @@ const { sendLog } = require("@helpers/LogUtils");
 
 // Schemas
 const { getSettings } = require("@schemas/Guild");
-const { getMember } = require("@schemas/Member");
 const { addModLogToDb } = require("@schemas/ModLog");
 const { addTempBan, removeTempBan } = require("@schemas/TempBan");
-const { parseDuration, formatDuration } = require("@helpers/duration");
 const { hasModRole } = require("@helpers/ModRoles");
 const { markBotDeleted } = require("@helpers/BotDeleted");
+const WarnSystem = require("@helpers/WarnSystem");
+const WarnNotice = require("@helpers/WarnNotice");
 
 const DEFAULT_TIMEOUT_HOURS = 24; //hours
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
@@ -133,6 +133,17 @@ const logModeration = async (issuer, target, reason, type, data = {}) => {
         }
         if (action === "MOVE" && data.channel) {
           fields.push({ name: "Moved to", value: data.channel.toString(), inline: true });
+        }
+        if (Array.isArray(data.extraFields)) {
+          for (const field of data.extraFields) {
+            if (field?.name && field?.value !== undefined) {
+              fields.push({
+                name: String(field.name).slice(0, 256),
+                value: String(field.value).slice(0, 1024),
+                inline: field.inline ?? false,
+              });
+            }
+          }
         }
         break;
     }
@@ -322,17 +333,41 @@ module.exports = class ModUtils {
     if (!memberInteract(issuer.guild.members.me, target)) return "BOT_PERM";
 
     try {
-      await logModeration(issuer, target, reason, "Warn");
-      const memberDb = await getMember(issuer.guild.id, target.id);
-      memberDb.warnings += 1;
       const settings = await getSettings(issuer.guild);
+      const result = await WarnSystem.applyWarning(
+        issuer.guild,
+        target,
+        "manual",
+        1,
+        settings,
+        reason || "Manual warning"
+      );
 
-      // shared warning action pipeline (manual warns + automod strikes)
-      await ModUtils.applyWarningAction(issuer.guild, target, memberDb, settings, "Max warnings reached");
+      const extraFields = [
+        { name: "Manual Warnings", value: String(result.total), inline: true },
+        { name: "Next Punishment", value: WarnSystem.formatNext(result.next, "manual"), inline: true },
+      ];
+      if (result.applied) {
+        extraFields.push({
+          name: "Escalation",
+          value: result.applied.ok
+            ? `${WarnSystem.formatRule(result.applied)} — applied`
+            : `${WarnSystem.formatRule(result.applied)} — failed: ${
+                result.applied.message || WarnSystem.describeFailure(result.applied.status)
+              }`,
+          inline: false,
+        });
+      }
 
-      await memberDb.save();
-      await notifyTarget(target, { guild: issuer.guild, action: "warn", reason });
-      return true;
+      await logModeration(issuer, target, reason, "Warn", { extraFields });
+      await WarnNotice.notifyManualWarning({
+        guild: issuer.guild,
+        target,
+        result,
+        settings,
+        reason,
+      });
+      return { ok: true, result };
     } catch (ex) {
       error("warnTarget", ex);
       return "ERROR";
@@ -348,8 +383,9 @@ module.exports = class ModUtils {
    * @param {number} [options.duration] duration in milliseconds (TIMEOUT/TEMPBAN)
    * @param {string} [options.reason]
    * @param {import('discord.js').GuildMember} [options.moderator]
+   * @param {object} [options.logData] extra fields for the moderation log embed
    */
-  static async punish(guild, user, action, { duration, reason, moderator } = {}) {
+  static async punish(guild, user, action, { duration, reason, moderator, logData } = {}) {
     if (!guild || !user) return null;
 
     const issuer = moderator?.guild ? moderator : guild.members.me;
@@ -358,7 +394,10 @@ module.exports = class ModUtils {
     const act = String(action || "").toUpperCase();
     const targetMember = await guild.members.fetch(user.id).catch(() => null);
 
-    if (targetMember && !memberInteract(issuer, targetMember)) return "MEMBER_PERM";
+    const botIsIssuer = guild.members.me && issuer.id === guild.members.me.id;
+    if (targetMember && !memberInteract(issuer, targetMember)) {
+      return botIsIssuer ? "BOT_PERM" : "MEMBER_PERM";
+    }
     if (targetMember && !memberInteract(guild.members.me, targetMember)) return "BOT_PERM";
 
     try {
@@ -380,6 +419,7 @@ module.exports = class ModUtils {
 
         case "BANISH": {
           if (!targetMember) return "NOT_MEMBER";
+          if (!guild.members.me.permissions.has("ManageRoles")) return "BOT_PERM";
           const settings = await getSettings(guild);
           const banishRole = settings.banish_role ? guild.roles.cache.get(settings.banish_role) : null;
           if (!banishRole) return "NO_BANISH_ROLE";
@@ -415,6 +455,16 @@ module.exports = class ModUtils {
           await targetMember.kick(reason);
           break;
 
+        case "SOFTBAN": {
+          if (!targetMember) return "NOT_MEMBER";
+          if (!guild.members.me.permissions.has("BanMembers")) return "BOT_PERM";
+          await stripMemberRoles(targetMember);
+          await notifyTarget(user, { guild, action: "softban", reason });
+          await targetMember.ban({ deleteMessageDays: 7, reason });
+          await guild.members.unban(user.id, reason).catch(() => {});
+          break;
+        }
+
         case "TIMEOUT": {
           if (!targetMember) return "NOT_MEMBER";
           const ms = Math.min(duration && duration > 0 ? duration : DEFAULT_TIMEOUT_HOURS * 60 * 60 * 1000, MAX_TIMEOUT_MS);
@@ -433,55 +483,13 @@ module.exports = class ModUtils {
           return "INVALID_ACTION";
       }
 
-      return await logModeration(issuer, user, reason, act);
+      // The moderation action already succeeded; a logging failure must not make
+      // callers treat the punishment as failed (or re-apply it on the next warning).
+      return (await logModeration(issuer, user, reason, act, logData)) || true;
     } catch (ex) {
       error("punish", ex);
       return null;
     }
-  }
-
-  /**
-   * Shared warning action pipeline used by manual warnings and automod strikes.
-   * Custom escalation rules fire on matching warning counts; the shared max_warn
-   * limit/action fires once the count reaches the configured limit.
-   * @param {import('discord.js').Guild} guild
-   * @param {import('discord.js').GuildMember|import('discord.js').User} target
-   * @param {object} memberDb
-   * @param {object} settings
-   * @param {string} [reason]
-   */
-  static async applyWarningAction(guild, target, memberDb, settings, reason = "Max warnings reached") {
-    if (!guild || !target || !memberDb || !settings) return null;
-
-    const count = Number(memberDb.warnings || 0);
-    const member =
-      target instanceof GuildMember ? target : await guild.members.fetch(target.id).catch(() => null);
-
-    const rules = Array.isArray(settings.warn_escalation) ? settings.warn_escalation : [];
-    if (rules.length > 0 && count > 0) {
-      const rule = rules.find((entry) => Number(entry.limit) === count);
-      const ruleAction = String(rule?.action || "").toUpperCase();
-      if (rule && ["TIMEOUT", "KICK", "BAN"].includes(ruleAction)) {
-        const duration = ruleAction === "TIMEOUT" ? parseDuration(rule.duration || "1h") || 60 * 60 * 1000 : null;
-        const result = await ModUtils.punish(guild, member?.user ?? target.user ?? target, ruleAction, {
-          duration,
-          reason: reason || `Automatic: reached ${count} warnings`,
-          moderator: guild.members.me,
-        });
-        if (result && typeof result !== "string") {
-          return `${ruleAction}${duration ? ` ${formatDuration(duration)}` : ""} (reached ${count} warnings)`;
-        }
-      }
-    }
-
-    const limit = Number(settings.max_warn?.limit ?? settings.automod?.strikes ?? 10);
-    const action = String(settings.max_warn?.action || settings.automod?.action || "TIMEOUT").toUpperCase();
-    if (member && count >= limit && ["TIMEOUT", "KICK", "BAN"].includes(action)) {
-      await ModUtils.addModAction(guild.members.me, member, reason, action).catch(() => {});
-      memberDb.warnings = 0;
-      return `${action} (reached ${count} warnings)`;
-    }
-    return null;
   }
 
   /**
