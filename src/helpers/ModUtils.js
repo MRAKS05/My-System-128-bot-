@@ -88,71 +88,41 @@ const logModeration = async (issuer, target, reason, type, data = {}) => {
     const targetId = targetUser?.id;
     const targetAvatar = typeof targetUser?.displayAvatarURL === "function" ? targetUser.displayAvatarURL() : null;
 
-    const clean = (text, max = 1000) =>
-      String(text ?? "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, max) || "None";
-    const actionTitles = {
-      BAN: "Member Banned",
-      SOFTBAN: "Member Softbanned",
-      TEMPBAN: "Temporary Ban",
-      UNBAN: "Member Unbanned",
-      KICK: "Member Kicked",
-      WARN: "Warning Logged",
-      UNWARN: "Warning Removed",
-      TIMEOUT: "Member Timed Out",
-      UNTIMEOUT: "Timeout Lifted",
-      BANISH: "Member Banished",
-      UNBANISH: "Banishment Lifted",
-      VMUTE: "Member Voice Muted",
-      VUNMUTE: "Voice Mute Lifted",
-      DEAFEN: "Member Deafened",
-      UNDEAFEN: "Deafen Lifted",
-      DISCONNECT: "Member Disconnected",
-      MOVE: "Member Moved",
-      NICK: "Nickname Updated",
-      PURGE: "Messages Purged",
-    };
-    const title =
-      actionTitles[action] ||
-      action
-        .toLowerCase()
-        .replace(/\b\w/g, (char) => char.toUpperCase());
-
     const embed = new EmbedBuilder()
       .setColor(MODERATION.EMBED_COLORS[action] || EMBED_COLORS.BOT_EMBED)
-      .setAuthor({
-        name: "SYSTEM 128 // MODERATION LOG",
-        iconURL: guild.client?.user?.displayAvatarURL?.({ size: 128 }) ?? undefined,
-      })
-      .setTitle(title)
       .setFooter({
-        text: `${guild.name} • moderation log`,
-        iconURL: guild.iconURL?.() ?? undefined,
+        text: `By ${issuer.displayName} • ${issuer.id}`,
+        iconURL: issuer.displayAvatarURL(),
       })
       .setTimestamp();
 
     const fields = [];
-    let description;
     switch (action) {
-      case "PURGE": {
-        const channel = data.channel ? `${data.channel.toString()} [${data.channel.id}]` : "Unknown";
-        description = `> **Channel** · ${clean(channel)}\n> **Purged** · ${clean(data.deletedCount ?? 0)} messages`;
-        fields.push({ name: "Purge Type", value: clean(data.purgeType || "UNKNOWN", 1024), inline: true });
+      case "PURGE":
+        fields.push(
+          { name: "Purge Type", value: data.purgeType || "UNKNOWN", inline: true },
+          { name: "Messages", value: String(data.deletedCount ?? 0), inline: true },
+          {
+            name: "Channel",
+            value: data.channel ? `${data.channel.toString()} [${data.channel.id}]` : "Unknown",
+            inline: false,
+          }
+        );
         break;
-      }
 
       case "NICK":
-        description = `> **Before** · ${clean(data.before)}\n> **After** · ${clean(data.after)}`;
-        if (targetName) fields.push({ name: "Member", value: `${targetName} [${targetId}]`.slice(0, 1024), inline: true });
-        fields.push({ name: "Moderator", value: clean(issuer.displayName, 1024), inline: true });
+        if (targetName) fields.push({ name: "Member", value: `${targetName} [${targetId}]`, inline: false });
+        fields.push(
+          { name: "Before", value: data.before || "None", inline: true },
+          { name: "After", value: data.after || "None", inline: true }
+        );
         break;
 
       default:
-        description = `> **Reason** · ${clean(reason || "No reason provided", 1000)}`;
-        if (targetName) fields.push({ name: "Target", value: `${targetName} [${targetId}]`.slice(0, 1024), inline: true });
-        fields.push({ name: "Moderator", value: clean(issuer.displayName, 1024), inline: true });
+        if (targetName) {
+          fields.push({ name: isMember ? "Member" : "User", value: `${targetName} [${targetId}]`, inline: false });
+        }
+        fields.push({ name: "Reason", value: reason || "No reason provided", inline: false });
 
         if (action === "TIMEOUT" && target?.communicationDisabledUntilTimestamp) {
           fields.push({
@@ -162,10 +132,10 @@ const logModeration = async (issuer, target, reason, type, data = {}) => {
           });
         }
         if (action === "MOVE" && data.channel) {
-          fields.push({ name: "Moved To", value: clean(data.channel.toString(), 1024), inline: true });
+          fields.push({ name: "Moved to", value: data.channel.toString(), inline: true });
         }
         if (Array.isArray(data.extraFields)) {
-          for (const field of data.extraFields.slice(0, 20)) {
+          for (const field of data.extraFields) {
             if (field?.name && field?.value !== undefined) {
               fields.push({
                 name: String(field.name).slice(0, 256),
@@ -179,7 +149,7 @@ const logModeration = async (issuer, target, reason, type, data = {}) => {
     }
 
     if (targetAvatar && action !== "PURGE" && action !== "NICK") embed.setThumbnail(targetAvatar);
-    embed.setDescription(description.slice(0, 4096)).setFields(fields);
+    embed.setAuthor({ name: `Moderation - ${action}` }).setFields(fields);
 
     const modLog = await addModLogToDb(issuer, targetUser, reason, action).catch((ex) => error("addModLogToDb", ex));
     if (settings.modlog_channel) await sendLog(guild, settings.modlog_channel, { embeds: [embed] });

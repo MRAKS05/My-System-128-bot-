@@ -1,11 +1,23 @@
-const { EmbedBuilder } = require("discord.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 const { EMBED_COLORS, AUTOMOD } = require("@root/config");
 const { getWarningLogs } = require("@schemas/ModLog");
 const { getAutoModLogs } = require("@schemas/AutomodLogs");
 const WarnSystem = require("@helpers/WarnSystem");
+const { accentCard, buildV2Payload, editV2 } = require("@helpers/Cards");
 
-const MAX_FIELD = 1024;
-const MAX_DESCRIPTION = 4096;
+const MAX_PATH = 1024;
+const MAX_LIST = 1600;
+const VIEW_TIMEOUT_MS = 5 * 60 * 1000;
+const VIEW_IDS = {
+  overview: "warn_view:overview",
+  escalation: "warn_view:escalation",
+  activity: "warn_view:activity",
+};
+const VIEW_LABELS = {
+  overview: "Overview",
+  escalation: "Escalation Path",
+  activity: "Recent Activity",
+};
 
 function timestamp(date) {
   const value = date ? new Date(date).getTime() : NaN;
@@ -26,21 +38,13 @@ function adminLabel(admin) {
   return clean(admin?.tag || admin?.username || admin?.id || "Unknown", 32);
 }
 
-function botIcon(guild) {
-  return guild?.client?.user?.displayAvatarURL?.({ size: 128 }) ?? guild?.iconURL?.() ?? undefined;
-}
-
-function footer(guild, text) {
-  return { text, iconURL: guild?.iconURL?.() ?? undefined };
-}
-
 function formatPath(rules, empty = "No escalation path configured.") {
   if (!Array.isArray(rules) || rules.length === 0) return `-# ${empty}`;
   return trim(
     rules
       .map((rule) => `\`${String(rule.limit).padStart(2, "0")}\` **${WarnSystem.formatRule(rule)}**`)
-      .join("  →  "),
-    MAX_FIELD
+      .join("\n"),
+    MAX_PATH
   );
 }
 
@@ -63,17 +67,6 @@ function formatUpcoming(result, pool) {
   return lines.join("\n");
 }
 
-function formatAppliedCompact(applied, pool) {
-  if (!applied) return "-# No automatic action triggered.";
-  const unit = WarnSystem.POOLS[pool]?.unit || "warning";
-  if (applied.ok) {
-    return `**${WarnSystem.formatRule(applied)}** applied\n-# Triggered at ${applied.limit} ${unit}${
-      applied.limit === 1 ? "" : "s"
-    }`;
-  }
-  return `-# **${WarnSystem.formatRule(applied)}** failed — staff notified.`;
-}
-
 function formatTriggers(triggerFields) {
   const parts = (triggerFields || [])
     .filter((field) => field?.name && field?.value !== undefined)
@@ -92,7 +85,7 @@ function formatRecentManual(logs, limit = 5) {
         return `• ${reason} — ${adminLabel(warning.admin)} · ${timestamp(warning.created_at)}`;
       })
       .join("\n"),
-    MAX_FIELD
+    1000
   );
 }
 
@@ -108,42 +101,34 @@ function formatRecentAutomod(logs, limit = 5) {
         return `• ${reason}${strikes}${content} · ${timestamp(log.created_at)}`;
       })
       .join("\n"),
-    MAX_FIELD
+    1000
   );
 }
 
 function formatManualList(logs) {
   const list = [...(logs || [])];
   if (!list.length) return "-# No manual warnings recorded.";
-  return trim(
-    list
-      .map((warning, index) => {
-        const reason = clean(warning.reason || "No reason provided", 160);
-        return `\`${String(index + 1).padStart(2, "0")}\` ${reason} — ${adminLabel(warning.admin)} · ${timestamp(
-          warning.created_at
-        )}`;
-      })
-      .join("\n"),
-    MAX_DESCRIPTION
-  );
+  return list
+    .map((warning, index) => {
+      const reason = clean(warning.reason || "No reason provided", 160);
+      return `\`${String(index + 1).padStart(2, "0")}\` ${reason} — ${adminLabel(warning.admin)} · ${timestamp(
+        warning.created_at
+      )}`;
+    })
+    .join("\n");
 }
 
 function formatAutomodList(logs) {
   const list = [...(logs || [])];
   if (!list.length) return "-# No automod strikes recorded.";
-  return trim(
-    list
-      .map((log, index) => {
-        const reason = clean(log.reason || "Automod violation", 90);
-        const strikes = log.strikes ? ` **(+${log.strikes})**` : "";
-        const content = log.content ? ` · "${clean(log.content, 60)}"` : "";
-        return `\`${String(index + 1).padStart(2, "0")}\` ${reason}${strikes}${content} · ${timestamp(
-          log.created_at
-        )}`;
-      })
-      .join("\n"),
-    MAX_DESCRIPTION
-  );
+  return list
+    .map((log, index) => {
+      const reason = clean(log.reason || "Automod violation", 90);
+      const strikes = log.strikes ? ` **(+${log.strikes})**` : "";
+      const content = log.content ? ` · "${clean(log.content, 60)}"` : "";
+      return `\`${String(index + 1).padStart(2, "0")}\` ${reason}${strikes}${content} · ${timestamp(log.created_at)}`;
+    })
+    .join("\n");
 }
 
 function formatStatusNext(status, pool) {
@@ -156,128 +141,92 @@ function formatStatusNext(status, pool) {
   )}**`;
 }
 
-function buildNoticeEmbed({
-  guild,
-  target,
-  pool,
-  result,
-  settings,
-  reason,
-  recent,
-  triggerFields = [],
-  content,
-}) {
+function buildNoticeCard({ guild, target, pool, result, reason, triggerFields = [], content }) {
   const isAutomod = pool === "automod";
   const user = target?.user ?? target;
-  const ladder = result.ladder || WarnSystem.getLadder(settings, pool);
   const otherPool = isAutomod ? "manual" : "automod";
   const otherCount = Number(result.counts?.[otherPool] || 0);
-  const otherUnit = WarnSystem.POOLS[otherPool].unit;
-  const metaParts = [clean(guild.name, 80)];
+  const otherLabel = isAutomod ? "Manual warnings" : "Automod strikes";
+  const metaParts = [
+    clean(guild.name, 80),
+    `${isAutomod ? "Automod strikes" : "Manual warnings"} **${result.total}**`,
+  ];
+  if (otherCount > 0) metaParts.push(`${otherLabel} **${otherCount}**`);
 
-  if (isAutomod) {
-    metaParts.push(`Automod strikes **${result.total}**`);
-    if (otherCount > 0) metaParts.push(`Manual warnings **${otherCount}**`);
-  } else {
-    metaParts.push(`Manual warnings **${result.total}**`);
-    if (otherCount > 0) metaParts.push(`${otherUnit === "strike" ? "Automod strikes" : "Automod warnings"} **${otherCount}**`);
-  }
-
-  const descriptionLines = [];
+  const body = [];
   if (isAutomod) {
     const triggerText = formatTriggers(triggerFields);
-    if (triggerText) descriptionLines.push(`> **Triggered by** · ${triggerText}`);
-    if (content) descriptionLines.push(`> **Content** · "${clean(content, 300)}"`);
-    if (descriptionLines.length) descriptionLines.push("");
+    if (triggerText) body.push(`> **Triggered by** · ${triggerText}`);
+    if (content) body.push(`> **Content** · "${clean(content, 300)}"`);
   } else {
-    descriptionLines.push(`> **Reason** · ${clean(reason || "No reason provided", 1000)}`);
-    descriptionLines.push("");
+    body.push(`> **Reason** · ${clean(reason || "No reason provided", 1000)}`);
   }
-  descriptionLines.push(`-# ${metaParts.join(" • ")}`);
+  body.push(`-# ${metaParts.join(" • ")}`);
 
-  const embed = new EmbedBuilder()
-    .setColor(isAutomod ? AUTOMOD.DM_EMBED || EMBED_COLORS.BOT_EMBED : EMBED_COLORS.WARNING)
-    .setAuthor({
-      name: isAutomod ? "SYSTEM 128 // AUTOMOD INFRACTION" : "SYSTEM 128 // WARNING REGISTRY",
-      iconURL: botIcon(guild),
-    })
-    .setTitle(isAutomod ? "Message Flagged" : "Conduct Flagged")
-    .setDescription(trim(descriptionLines.join("\n"), MAX_DESCRIPTION))
-    .addFields(
-      {
-        name: "Enforcement",
-        value: trim(formatAppliedCompact(result.applied, pool), MAX_FIELD),
-        inline: true,
-      },
-      {
-        name: "Up Next",
-        value: trim(formatUpcoming(result, pool), MAX_FIELD),
-        inline: true,
-      },
-      {
-        name: "Escalation Path",
-        value: formatPath(ladder),
-        inline: false,
-      },
-      {
-        name: isAutomod ? "Recent Automod Strikes" : "Recent Warnings",
-        value: isAutomod ? formatRecentAutomod(recent) : formatRecentManual(recent),
-        inline: false,
-      }
-    )
-    .setFooter(footer(guild, "SYSTEM 128 // automated moderation"))
-    .setTimestamp();
-
-  const thumb = user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? null;
-  if (thumb) embed.setThumbnail(thumb);
-
-  return embed;
+  return accentCard({
+    accent: isAutomod ? AUTOMOD.DM_EMBED || EMBED_COLORS.BOT_EMBED : EMBED_COLORS.WARNING,
+    eyebrow: isAutomod ? "SYSTEM 128 // AUTOMOD" : "SYSTEM 128 // WARNING",
+    heading: isAutomod ? "Message flagged" : "Warning issued",
+    body,
+    thumbnail: user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? undefined,
+    footer: "SYSTEM 128 // warning registry",
+  });
 }
 
-async function notifyManualWarning({ guild, target, result, settings, reason }) {
+function buildNextStepsCard({ guild, pool, result }) {
+  const config = WarnSystem.POOLS[pool];
+  const unit = config?.unit || "warning";
+  const lines = [];
+  if (result.applied) {
+    lines.push(
+      result.applied.ok
+        ? `**Applied** · ${WarnSystem.formatRule(result.applied)}`
+        : `**Escalation** · ${WarnSystem.formatRule(result.applied)} failed — staff notified`
+    );
+  }
+  if (result.next) {
+    const remaining = Math.max(0, Number(result.next.remaining || 0));
+    lines.push(
+      `**Next** · **${remaining}** more ${unit}${remaining === 1 ? "" : "s"} → **${WarnSystem.formatRule(result.next)}**`
+    );
+  } else {
+    lines.push("**Next** · No further automatic punishments configured.");
+  }
+  lines.push("Use `/mywarnings` to view your full warning record and the full punishment path.");
+
+  return accentCard({
+    accent: EMBED_COLORS.BOT_EMBED,
+    eyebrow: "SYSTEM 128 // WARNING REGISTRY",
+    heading: "What happens next",
+    body: lines,
+    thumbnail: guild.iconURL?.() ?? undefined,
+    footer: "SYSTEM 128 // warning registry",
+  });
+}
+
+async function notifyManualWarning({ guild, target, result, reason }) {
   const user = target?.user ?? target;
   if (!user?.send) return;
-  const logs = await getWarningLogs(guild.id, user.id).catch(() => []);
-  const embed = buildNoticeEmbed({
-    guild,
-    target,
-    pool: "manual",
-    result,
-    settings,
-    reason,
-    recent: logs,
-  });
-  await user.send({ embeds: [embed] }).catch(() => {});
+  const first = await user
+    .send(buildV2Payload([buildNoticeCard({ guild, target, pool: "manual", result, reason })]))
+    .then(() => true)
+    .catch(() => false);
+  if (!first) return;
+  await user.send(buildV2Payload([buildNextStepsCard({ guild, pool: "manual", result })])).catch(() => {});
 }
 
-async function notifyAutomodViolation({
-  guild,
-  target,
-  result,
-  settings,
-  reason,
-  triggerFields = [],
-  content,
-}) {
+async function notifyAutomodViolation({ guild, target, result, reason, triggerFields = [], content }) {
   const user = target?.user ?? target;
   if (!user?.send) return;
-  const logs = await getAutoModLogs(guild.id, user.id).catch(() => []);
-  const embed = buildNoticeEmbed({
-    guild,
-    target,
-    pool: "automod",
-    result,
-    settings,
-    reason,
-    recent: logs,
-    triggerFields,
-    content,
-  });
-  await user.send({ embeds: [embed] }).catch(() => {});
+  const first = await user
+    .send(buildV2Payload([buildNoticeCard({ guild, target, pool: "automod", result, reason, triggerFields, content })]))
+    .then(() => true)
+    .catch(() => false);
+  if (!first) return;
+  await user.send(buildV2Payload([buildNextStepsCard({ guild, pool: "automod", result })])).catch(() => {});
 }
 
-async function buildMemberOverviewEmbed(guild, target, settings, memberDb) {
-  const user = target?.user ?? target;
+function registryStatuses(settings, memberDb) {
   const manualCount = Number(memberDb?.manual_warnings || 0);
   const automodCount = Number(memberDb?.automod_warnings || 0);
   const manualStatus = WarnSystem.getPoolStatus(
@@ -292,53 +241,93 @@ async function buildMemberOverviewEmbed(guild, target, settings, memberDb) {
     automodCount,
     memberDb?.automod_escalation_applied || 0
   );
-
-  const [manualLogs, automodLogs] = await Promise.all([
-    getWarningLogs(guild.id, user.id).catch(() => []),
-    getAutoModLogs(guild.id, user.id).catch(() => []),
-  ]);
-
-  const pathLines = [
-    `**Manual** · ${formatPath(manualStatus.ladder, "None")}`,
-    `**Automod** · ${formatPath(automodStatus.ladder, "None")}`,
-  ];
-  const activity = [
-    "**Manual Warnings**",
-    formatRecentManual(manualLogs, 3),
-    "",
-    "**Automod Strikes**",
-    formatRecentAutomod(automodLogs, 3),
-  ].join("\n");
-
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setAuthor({
-      name: "SYSTEM 128 // WARNING REGISTRY",
-      iconURL: user.displayAvatarURL?.({ size: 128 }) ?? undefined,
-    })
-    .setTitle(user.username)
-    .setDescription(`-# ${clean(guild.name, 80)} • member warning record`)
-    .addFields(
-      {
-        name: "Manual Warnings",
-        value: `**${manualCount}**\n${formatStatusNext(manualStatus, "manual")}`,
-        inline: true,
-      },
-      {
-        name: "Automod Strikes",
-        value: `**${automodCount}**\n${formatStatusNext(automodStatus, "automod")}`,
-        inline: true,
-      },
-      { name: "Escalation Path", value: trim(pathLines.join("\n"), MAX_FIELD), inline: false },
-      { name: "Recent Activity", value: trim(activity, MAX_FIELD), inline: false }
-    )
-    .setFooter(footer(guild, "SYSTEM 128 // warning registry"))
-    .setTimestamp();
-
-  return embed;
+  return { manualCount, automodCount, manualStatus, automodStatus };
 }
 
-function buildPoolListEmbed({ guild, target, pool, logs, settings, memberDb }) {
+function buildViewRow(activeView, disabled = false) {
+  const buttons = Object.entries(VIEW_IDS).map(([view, customId]) =>
+    new ButtonBuilder()
+      .setCustomId(customId)
+      .setLabel(VIEW_LABELS[view])
+      .setStyle(view === activeView ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setDisabled(disabled)
+  );
+  return new ActionRowBuilder().addComponents(...buttons);
+}
+
+async function buildWarningViewCard({ guild, target, settings, memberDb, view = "overview", disabled = false }) {
+  const user = target?.user ?? target;
+  const { manualCount, automodCount, manualStatus, automodStatus } = registryStatuses(settings, memberDb);
+  const subtitle =
+    view === "escalation" ? "escalation path" : view === "activity" ? "recent activity" : "member warning record";
+  const body = [`-# ${clean(guild.name, 80)} • ${subtitle}`];
+
+  if (view === "escalation") {
+    body.push(`**Manual Escalation**\n${formatPath(manualStatus.ladder, "No manual escalation configured.")}`);
+    body.push(`**Automod Escalation**\n${formatPath(automodStatus.ladder, "No automod escalation configured.")}`);
+  } else if (view === "activity") {
+    const [manualLogs, automodLogs] = await Promise.all([
+      getWarningLogs(guild.id, user.id).catch(() => []),
+      getAutoModLogs(guild.id, user.id).catch(() => []),
+    ]);
+    body.push(`**Manual Warnings**\n${formatRecentManual(manualLogs, 3)}`);
+    body.push(`**Automod Strikes**\n${formatRecentAutomod(automodLogs, 3)}`);
+  } else {
+    body.push(`**Manual Warnings** · **${manualCount}**\n${formatStatusNext(manualStatus, "manual")}`);
+    body.push(`**Automod Strikes** · **${automodCount}**\n${formatStatusNext(automodStatus, "automod")}`);
+  }
+
+  return accentCard({
+    accent: EMBED_COLORS.BOT_EMBED,
+    eyebrow: "SYSTEM 128 // WARNING REGISTRY",
+    heading: clean(user?.username || target?.displayName || "Member", 256),
+    body,
+    thumbnail: user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? undefined,
+    rows: [buildViewRow(view, disabled)],
+    footer: "SYSTEM 128 // warning registry",
+  });
+}
+
+async function buildWarningViewPayload(args) {
+  const card = await buildWarningViewCard(args);
+  return buildV2Payload([card]);
+}
+
+function startWarningViewCollector({ message, userId, guild, target, settings, memberDb, timeout = VIEW_TIMEOUT_MS }) {
+  if (!message?.channel) return null;
+  let activeView = "overview";
+  const collector = message.channel.createMessageComponentCollector({
+    filter: (component) => component.user?.id === userId && component.message?.id === message.id,
+    time: timeout,
+  });
+
+  collector.on("collect", async (component) => {
+    const view = component.customId?.startsWith("warn_view:") ? component.customId.slice("warn_view:".length) : null;
+    if (!view || !VIEW_IDS[view]) return;
+    activeView = view;
+
+    await component.deferUpdate().catch(() => {});
+    const card = await buildWarningViewCard({
+      guild,
+      target,
+      settings,
+      memberDb,
+      view,
+    }).catch(() => null);
+    if (!card) return;
+    await component.editReply(buildV2Payload([card])).catch(() => {});
+  });
+
+  collector.on("end", () => {
+    buildWarningViewCard({ guild, target, settings, memberDb, view: activeView, disabled: true })
+      .then((card) => (message?.edit ? editV2(message, [card]) : null))
+      .catch(() => {});
+  });
+
+  return collector;
+}
+
+function buildPoolListPayload({ guild, target, pool, logs, settings, memberDb }) {
   const user = target?.user ?? target;
   const isAutomod = pool === "automod";
   const config = WarnSystem.POOLS[pool];
@@ -347,43 +336,37 @@ function buildPoolListEmbed({ guild, target, pool, logs, settings, memberDb }) {
   const count = Number(memberDb?.[config.countField] || 0);
   const otherCount = Number(memberDb?.[otherConfig.countField] || 0);
   const status = WarnSystem.getPoolStatus(settings, pool, count, memberDb?.[config.markerField] || 0);
+  const history = isAutomod ? formatAutomodList(logs) : formatManualList(logs);
 
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.BOT_EMBED)
-    .setAuthor({
-      name: `SYSTEM 128 // ${isAutomod ? "AUTOMOD STRIKES" : "WARNING REGISTRY"}`,
-      iconURL: user?.displayAvatarURL?.({ size: 128 }) ?? undefined,
-    })
-    .setTitle(`${user.username} · ${isAutomod ? "Automod Strikes" : "Manual Warnings"}`)
-    .setDescription(isAutomod ? formatAutomodList(logs) : formatManualList(logs))
-    .addFields(
-      {
-        name: "Record",
-        value: `**${count}** ${config.unit}${count === 1 ? "" : "s"}\n-# ${otherConfig.unit}s: **${otherCount}**`,
-        inline: true,
-      },
-      {
-        name: "Up Next",
-        value: trim(formatUpcoming({ next: status.next, upcoming: status.upcoming }, pool), MAX_FIELD),
-        inline: true,
-      },
-      { name: "Escalation Path", value: formatPath(status.ladder), inline: false }
-    )
-    .setFooter(footer(guild, "SYSTEM 128 // warning registry"))
-    .setTimestamp();
+  const body = [
+    `-# ${clean(guild.name, 80)} • ${isAutomod ? "automod strikes" : "manual warnings"}`,
+    `**Record** · **${count}** ${config.unit}${count === 1 ? "" : "s"} · ${otherConfig.unit}s: **${otherCount}**`,
+    `**Up Next**\n${formatUpcoming({ next: status.next, upcoming: status.upcoming }, pool)}`,
+    `**Escalation Path**\n${formatPath(status.ladder)}`,
+    `**History**\n${trim(history, MAX_LIST)}`,
+  ];
 
-  const thumb = user?.displayAvatarURL?.({ size: 128 }) ?? null;
-  if (thumb) embed.setThumbnail(thumb);
+  const card = accentCard({
+    accent: EMBED_COLORS.BOT_EMBED,
+    eyebrow: `SYSTEM 128 // ${isAutomod ? "AUTOMOD STRIKES" : "MANUAL WARNINGS"}`,
+    heading: clean(user?.username || target?.displayName || "Member", 256),
+    body,
+    thumbnail: user?.displayAvatarURL?.({ size: 128 }) ?? guild.iconURL?.() ?? undefined,
+    footer: "SYSTEM 128 // warning registry",
+  });
 
-  return { embeds: [embed] };
+  return buildV2Payload([card]);
 }
 
 module.exports = {
-  buildNoticeEmbed,
+  buildNoticeCard,
+  buildNextStepsCard,
   notifyManualWarning,
   notifyAutomodViolation,
-  buildMemberOverviewEmbed,
-  buildPoolListEmbed,
+  buildWarningViewCard,
+  buildWarningViewPayload,
+  startWarningViewCollector,
+  buildPoolListPayload,
   formatRecentManual,
   formatRecentAutomod,
 };

@@ -1,7 +1,7 @@
-const { EmbedBuilder } = require("discord.js");
 const { EMBED_COLORS } = require("@root/config");
 const { parseDuration, formatDuration } = require("@helpers/duration");
 const { error } = require("@helpers/Logger");
+const { accentCard, buildV2Payload } = require("@helpers/Cards");
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
@@ -387,21 +387,25 @@ async function logEscalationFailure(guild, settings, target, config, rule, total
   if (!settings?.modlog_channel) return;
   const { sendLog } = require("@helpers/LogUtils");
   const user = target?.user ?? target;
-  const embed = new EmbedBuilder()
-    .setColor(EMBED_COLORS.ERROR)
-    .setAuthor({ name: "SYSTEM 128 // ESCALATION FAILED" })
-    .setDescription(
-      "Automatic warning escalation could not be applied. The threshold was left unapplied and will retry on the next warning/strike."
-    )
-    .addFields(
-      { name: "Target", value: `${user?.username || "Unknown"} [${user?.id || target?.id || "?"}]`, inline: false },
-      { name: "Pool", value: `${config.label} • ${total} ${config.unit}${total === 1 ? "" : "s"}`, inline: true },
-      { name: "Rule", value: `${rule.limit} → ${formatRule(rule)}`, inline: true },
-      { name: "Failure", value: String(failureMessage || "Unknown failure").slice(0, 1024), inline: false },
-      { name: "Reason", value: String(reason || "No reason provided").slice(0, 1024), inline: false }
-    )
-    .setTimestamp();
-  await sendLog(guild, settings.modlog_channel, { embeds: [embed] }).catch(() => {});
+  const card = accentCard({
+    accent: EMBED_COLORS.ERROR,
+    eyebrow: "SYSTEM 128 // ESCALATION FAILED",
+    heading: "Automatic escalation failed",
+    body: [
+      "Automatic warning escalation could not be applied. The threshold was left unapplied and will retry on the next warning/strike.",
+      `**Target** · ${user?.username || "Unknown"} [${user?.id || target?.id || "?"}]`,
+      `**Pool** · ${config.label} • ${total} ${config.unit}${total === 1 ? "" : "s"}`,
+      `**Rule** · ${rule.limit} → ${formatRule(rule)}`,
+      `**Failure** · ${String(failureMessage || "Unknown failure").slice(0, 1000)}`,
+      `**Reason** · ${String(reason || "No reason provided")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 1000)}`,
+    ],
+    thumbnail: user?.displayAvatarURL?.({ size: 128 }) ?? undefined,
+    footer: "SYSTEM 128 // warning registry",
+  });
+  await sendLog(guild, settings.modlog_channel, buildV2Payload([card])).catch(() => {});
 }
 
 /**

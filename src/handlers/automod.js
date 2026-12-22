@@ -1,7 +1,7 @@
-const { EmbedBuilder } = require("discord.js");
 const { containsLink, containsDiscordInvite } = require("@helpers/Utils");
 const WarnSystem = require("@helpers/WarnSystem");
 const WarnNotice = require("@helpers/WarnNotice");
+const { accentCard, buildV2Payload } = require("@helpers/Cards");
 const { AUTOMOD } = require("@root/config");
 const { addAutoModLogToDb } = require("@schemas/AutomodLogs");
 const { sendLog } = require("@helpers/LogUtils");
@@ -374,46 +374,42 @@ async function performAutomod(message, settings, { isEdit = false } = {}) {
 
     // send automod log with pool count / escalation / next step for staff
     if (settings.modlog_channel) {
-      const escalationFields = escalationResult
-        ? [
-            { name: "Automod Strikes", value: String(escalationResult.total), inline: true },
-            {
-              name: "Escalation",
-              value: escalationResult.applied
-                ? escalationResult.applied.ok
-                  ? `${WarnSystem.formatRule(escalationResult.applied)} (applied)`
-                  : `${WarnSystem.formatRule(escalationResult.applied)} failed: ${
-                      escalationResult.applied.message ||
-                      WarnSystem.describeFailure(escalationResult.applied.status)
-                    }`
-                : "None",
-              inline: true,
-            },
-            {
-              name: "Next Punishment",
-              value: WarnSystem.formatNext(escalationResult.next, "automod"),
-              inline: false,
-            },
-          ]
-        : [];
+      const triggerLines = fields
+        .slice(0, 8)
+        .map((field) => `• **${String(field.name).slice(0, 60)}** · ${String(field.value).slice(0, 200)}`)
+        .join("\n");
+      const body = [
+        `-# ${guild.name} • automod filter`,
+        `> **Channel** · ${channel.toString()}`,
+        `**Triggered by**\n${triggerLines || "-# No trigger details."}`,
+        `**Content**\n> ${String(content || "").replace(/\s+/g, " ").trim().slice(0, 600) || "*(no text content)*"}`,
+      ];
+      if (escalationResult) {
+        body.push(
+          `**Automod Strikes** · **${escalationResult.total}**`,
+          `**Escalation** · ${
+            escalationResult.applied
+              ? escalationResult.applied.ok
+                ? `${WarnSystem.formatRule(escalationResult.applied)} — applied`
+                : `${WarnSystem.formatRule(escalationResult.applied)} failed: ${
+                    escalationResult.applied.message ||
+                    WarnSystem.describeFailure(escalationResult.applied.status)
+                  }`
+              : "None"
+          }`,
+          `**Next** · ${WarnSystem.formatNext(escalationResult.next, "automod")}`
+        );
+      }
 
-      const logEmbed = new EmbedBuilder()
-        .setAuthor({ name: "SYSTEM 128 // AUTOMOD" })
-        .setThumbnail(author.displayAvatarURL())
-        .setColor(AUTOMOD.LOG_EMBED)
-        .addFields([...fields, ...escalationFields].slice(0, 25))
-        .setDescription(
-          `\`SYSTEM 128 // AUTOMOD LOG\` — signal intercepted and filtered.\n\n` +
-            `**Channel:** ${channel.toString()}\n` +
-            `**Content:**\n${content}`
-        )
-        .setFooter({
-          text: `SYSTEM 128 // AUTOMOD • ${author.username} | ${author.id}`,
-          iconURL: author.avatarURL(),
-        })
-        .setTimestamp();
-
-      await sendLog(guild, settings.modlog_channel, { embeds: [logEmbed] });
+      const logCard = accentCard({
+        accent: AUTOMOD.LOG_EMBED,
+        eyebrow: "SYSTEM 128 // AUTOMOD",
+        heading: "Message filtered",
+        body,
+        thumbnail: author.displayAvatarURL(),
+        footer: `SYSTEM 128 // AUTOMOD • ${author.username} | ${author.id}`,
+      });
+      await sendLog(guild, settings.modlog_channel, buildV2Payload([logCard]));
     }
 
     // DM infraction + warning registry reminder

@@ -3,7 +3,7 @@ const { getWarningLogs, clearWarningLogs } = require("@schemas/ModLog");
 const { getAutoModLogs, clearAutoModLogs } = require("@schemas/AutomodLogs");
 const { getMember } = require("@schemas/Member");
 const WarnSystem = require("@helpers/WarnSystem");
-const { buildMemberOverviewEmbed, buildPoolListEmbed } = require("@helpers/WarnNotice");
+const { buildPoolListPayload, buildWarningViewPayload, startWarningViewCollector } = require("@helpers/WarnNotice");
 
 const userOption = {
   name: "user",
@@ -109,7 +109,7 @@ module.exports = {
         ? await message.guild.resolveMember(args[1], true)
         : message.member;
       if (!target) return message.safeReply(`No user found matching ${args[1]}`);
-      response = await overviewWarnings(target, message.guild, settings);
+      return sendOverview(message, target, message.guild, settings);
     } else if (sub === "clear") {
       const target = await message.guild.resolveMember(args[1], true);
       if (!target) return message.safeReply(`No user found matching ${args[1]}`);
@@ -142,12 +142,12 @@ module.exports = {
     }
 
     let response = "";
-    if (sub === "list") {
+    if (sub === "overview") {
+      return sendOverview(interaction, target, interaction.guild, settings);
+    } else if (sub === "list") {
       response = await listWarnings(target, interaction.guildId, settings);
     } else if (sub === "automod") {
       response = await listAutomodWarnings(target, interaction.guildId, settings);
-    } else if (sub === "overview") {
-      response = await overviewWarnings(target, interaction.guild, settings);
     } else if (sub === "clear") {
       response = await clearWarnings(target, interaction.guildId, settings);
     } else if (sub === "clearautomod") {
@@ -166,7 +166,7 @@ async function listWarnings(target, guildId, settings) {
 
   const logs = await getWarningLogs(guildId, target.id);
   const memberDb = await getMember(guildId, target.id);
-  return buildPoolListEmbed({
+  return buildPoolListPayload({
     guild: target.guild,
     target,
     pool: "manual",
@@ -182,7 +182,7 @@ async function listAutomodWarnings(target, guildId, settings) {
 
   const logs = await getAutoModLogs(guildId, target.id);
   const memberDb = await getMember(guildId, target.id);
-  return buildPoolListEmbed({
+  return buildPoolListPayload({
     guild: target.guild,
     target,
     pool: "automod",
@@ -192,13 +192,27 @@ async function listAutomodWarnings(target, guildId, settings) {
   });
 }
 
-async function overviewWarnings(target, guild, settings) {
+async function sendOverview(source, target, guild, settings) {
   if (!target) return "No user provided";
-  if (target.user.bot) return "Bots don't have warnings";
+  const isInteraction = typeof source.followUp === "function";
+  if (target.user.bot) {
+    const text = "Bots don't have warnings";
+    return isInteraction ? source.followUp(text) : source.safeReply(text);
+  }
 
   const memberDb = await getMember(guild.id, target.id);
-  const embed = await buildMemberOverviewEmbed(guild, target, settings, memberDb);
-  return { embeds: [embed] };
+  const payload = await buildWarningViewPayload({ guild, target, settings, memberDb });
+  const sent = isInteraction ? await source.followUp(payload) : await source.safeReply(payload);
+  if (!sent) return;
+
+  startWarningViewCollector({
+    message: sent,
+    userId: isInteraction ? source.user.id : source.author.id,
+    guild,
+    target,
+    settings,
+    memberDb,
+  });
 }
 
 async function clearWarnings(target, guildId, settings) {
