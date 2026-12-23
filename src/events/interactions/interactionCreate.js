@@ -16,6 +16,7 @@ const {
 const { InteractionType, MessageFlags } = require("discord.js");
 const { GUILD_ONLY } = require("@root/config");
 const { handleAutomodInteraction } = require("@helpers/AutomodPanel");
+const { handleChannelRulesInteraction } = require("@helpers/ChannelRulesPanel");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -55,6 +56,15 @@ module.exports = async (client, interaction) => {
       interaction.isModalSubmit())
   ) {
     return handleAutomodInteraction(interaction);
+  }
+
+  // Channel rules / sticky protocol panel controls
+  if (
+    typeof interaction.customId === "string" &&
+    interaction.customId.startsWith("chrules:") &&
+    (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit())
+  ) {
+    return handleChannelRulesInteraction(interaction);
   }
 
   // Forum post review / delete confirmation buttons

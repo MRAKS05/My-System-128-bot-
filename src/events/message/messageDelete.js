@@ -4,6 +4,7 @@ const { sendLog } = require("@helpers/LogUtils");
 const { logMessageDelete } = require("@helpers/MessageLog");
 const { automodHandler } = require("@src/handlers");
 const { consumeBotDeleted } = require("@helpers/BotDeleted");
+const { handleStickyMessageDelete } = require("@helpers/ChannelSticky");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -13,6 +14,7 @@ module.exports = async (client, message) => {
   if (!message.guild) return;
 
   logMessageDelete(message).catch(() => {});
+  await handleStickyMessageDelete(client, message).catch(() => {});
   if (message.partial) return;
   if (message.author?.bot) return;
 

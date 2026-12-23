@@ -5,6 +5,8 @@ const { getAfk, clearAfk, afkTimestamp, relativeTimestamp, addPing, drainPings }
 const { parseCommand, isEmptyInvocation } = require("@helpers/Utils");
 const ResponseUI = require("@helpers/ResponseUI");
 const { scheduleChannelAutoDelete } = require("@helpers/ChannelAutoDelete");
+const { enforceChannelRules } = require("@helpers/ChannelRules");
+const { scheduleStickyBump } = require("@helpers/ChannelSticky");
 const { getForumConfig, isForumStarter } = require("@helpers/ForumPosts");
 
 const afkNoticeCooldown = new Map();
@@ -21,7 +23,11 @@ module.exports = async (client, message) => {
   const settings = await getSettings(message.guild);
 
   scheduleChannelAutoDelete(message, settings);
-  if (message.author.bot) return;
+  if (message.author.bot || message.webhookId) return;
+
+  const ruleResult = await enforceChannelRules(message, settings);
+  if (ruleResult.deleted) return;
+  scheduleStickyBump(client, message.channel, settings);
 
   // command handler
   let isCommand = false;

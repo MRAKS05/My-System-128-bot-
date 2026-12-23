@@ -121,6 +121,20 @@ const Schema = new mongoose.Schema({
       duration: String,
     },
   ],
+  channel_rules: [
+    {
+      _id: false,
+      channel_id: { type: String, required: true },
+      media_only: { type: Boolean, default: false },
+      no_links: { type: Boolean, default: false },
+      exempt_roles: { type: [String], default: [] },
+      sticky: {
+        auto_enabled: { type: Boolean, default: true },
+        content: { type: String, default: "" },
+        message_id: { type: String, default: null },
+      },
+    },
+  ],
   lockdown_channels: { type: [String], default: [] },
   lockdown: {
     active: { type: Boolean, default: false },

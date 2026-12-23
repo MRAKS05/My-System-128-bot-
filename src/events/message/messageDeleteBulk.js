@@ -1,4 +1,5 @@
 const { logMessageDeleteBulk } = require("@helpers/MessageLog");
+const { handleStickyBulkDelete } = require("@helpers/ChannelSticky");
 
 /**
  * @param {import('@src/structures').BotClient} client
@@ -8,4 +9,5 @@ const { logMessageDeleteBulk } = require("@helpers/MessageLog");
 module.exports = async (client, messages, channel) => {
   if (!channel.guild) return;
   logMessageDeleteBulk(messages, channel).catch(() => {});
+  await handleStickyBulkDelete(client, messages, channel).catch(() => {});
 };
