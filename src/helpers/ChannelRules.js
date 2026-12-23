@@ -251,7 +251,11 @@ const BARE_TLDS = new Set([
 const COPY = {
   eyebrow: "SYSTEM 128 // CHANNEL PROTOCOL",
   panelFooter: "SYSTEM 128 // PROTOCOL CONTROL",
-  stickyFooter: "SYSTEM 128 // PROTOCOL STICKY",
+  autoSticky: {
+    mediaOnly: "`SYSTEM 128 // MEDIA ONLY` — image, video or GIF only · captions allowed.",
+    noLinks: "`SYSTEM 128 // NO LINKS` — links and invites get purged.",
+    both: "`SYSTEM 128 // CHANNEL RULES` — media only (image/video/GIF) · no links · captions allowed.",
+  },
   notices: {
     media_required:
       "`SYSTEM 128 // CHANNEL PROTOCOL` — transmission purged. **Media gate:** attach an image, video or GIF. Captions survive; text-only does not.",
@@ -551,26 +555,15 @@ function evaluateMessage(message, rule) {
 }
 
 /**
- * Auto-generated sticky body in the bot's System 128 protocol voice
+ * Compact plain-text auto sticky in the bot's System 128 terminal voice
  * @param {object} rule
- * @param {import("discord.js").Guild} guild
  */
-function buildAutoStickyBody(rule, guild) {
+function buildAutoStickyBody(rule) {
   const normalized = normalizeRule(rule);
-  const blocks = [];
-  if (normalized.media_only) {
-    blocks.push(
-      "**MEDIA GATE // ACTIVE**\nImage, video or GIF attachments only. Captions survive; text-only, stickers, links and other files are purged."
-    );
-  }
-  if (normalized.no_links) {
-    blocks.push("**LINK FILTER // ACTIVE**\nLinks are purged on sight. Plain conversation continues.");
-  }
-  blocks.push(`**EXEMPT ROLES // ${formatExemptRoles(guild, normalized.exempt_roles)}`);
-  blocks.push(
-    "-# Sticky protocol — relocates below new transmissions. Staff with Manage Messages bypass the gate."
-  );
-  return blocks.join("\n\n");
+  if (normalized.media_only && normalized.no_links) return COPY.autoSticky.both;
+  if (normalized.media_only) return COPY.autoSticky.mediaOnly;
+  if (normalized.no_links) return COPY.autoSticky.noLinks;
+  return "";
 }
 
 /**

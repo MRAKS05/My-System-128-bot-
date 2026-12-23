@@ -1,9 +1,6 @@
 const { MessageFlags } = require("discord.js");
-const { EMBED_COLORS } = require("@root/config");
-const { accentCard, buildV2Payload } = require("@helpers/Cards");
 const { getSettings } = require("@schemas/Guild");
 const {
-  COPY,
   isRuleChannel,
   getRule,
   normalizeRule,
@@ -74,28 +71,18 @@ function ensureStickyShape(rule) {
 /**
  * Build the outgoing sticky message payload for a channel rule
  * @param {object} rule
- * @param {import("discord.js").Guild} guild
  */
-function buildStickyPayload(rule, guild) {
+function buildStickyPayload(rule) {
   const normalized = normalizeRule(rule);
-  if (getEffectiveStickyMode(normalized) === "custom") {
-    return {
-      content: normalized.sticky.content.slice(0, 1900),
-      allowedMentions: { parse: [] },
-      flags: SUPPRESS_NOTIFICATIONS,
-    };
-  }
-
-  const card = accentCard({
-    accent: EMBED_COLORS.BOT_EMBED,
-    eyebrow: COPY.eyebrow,
-    heading: "Transmission gate",
-    body: buildAutoStickyBody(normalized, guild),
-    footer: COPY.stickyFooter,
-  });
-  const payload = buildV2Payload([card]);
-  payload.flags = (payload.flags || 0) | SUPPRESS_NOTIFICATIONS;
-  return payload;
+  const content =
+    getEffectiveStickyMode(normalized) === "custom"
+      ? normalized.sticky.content.slice(0, 1900)
+      : buildAutoStickyBody(normalized);
+  return {
+    content,
+    allowedMentions: { parse: [] },
+    flags: SUPPRESS_NOTIFICATIONS,
+  };
 }
 
 async function deleteStickyMessage(channel, messageId) {
@@ -126,7 +113,7 @@ async function deleteStickyMessage(channel, messageId) {
   }
 }
 
-async function replaceSticky(guild, channel, settings, rawRule) {
+async function replaceSticky(channel, settings, rawRule) {
   const missingPermissions = getMissingBotPermissions(channel);
   if (missingPermissions.length > 0) return { ok: false, error: "BOT_PERM", missingPermissions };
 
@@ -134,7 +121,7 @@ async function replaceSticky(guild, channel, settings, rawRule) {
   const oldId = rawRule.sticky.message_id;
   let newMessage;
   try {
-    newMessage = await channel.send(buildStickyPayload(rawRule, guild));
+    newMessage = await channel.send(buildStickyPayload(rawRule));
   } catch (ex) {
     return { ok: false, error: "SEND_FAILED", message: ex?.message };
   }
@@ -180,7 +167,7 @@ async function syncStickyForChannel(guild, settings, channelId) {
       return { ok: true, mode: "off" };
     }
 
-    const result = await replaceSticky(guild, channel, settings, rawRule);
+    const result = await replaceSticky(channel, settings, rawRule);
     if (result.ok) getState(channelId).lastPostedAt = Date.now();
     return result;
   });
@@ -200,7 +187,7 @@ async function runScheduledBump(client, channel) {
       const rawRule = getRule(settings, liveChannel.id);
       if (!rawRule || getEffectiveStickyMode(rawRule) === "off") return;
 
-      const result = await replaceSticky(guild, liveChannel, settings, rawRule);
+      const result = await replaceSticky(liveChannel, settings, rawRule);
       if (result.ok) {
         state.lastPostedAt = Date.now();
       } else if (result.error !== "BOT_PERM") {
