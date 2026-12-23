@@ -2,34 +2,76 @@ const { getMember } = require("@schemas/Member");
 
 const MAX_REASON_LENGTH = 200;
 const MAX_PINGS = 25;
+const AFK_NICK_PREFIX = "[AFK] ";
+const MAX_NICK_LENGTH = 32;
+
+/**
+ * Prepend the AFK tag to a member's nickname (no-op if not manageable or already tagged)
+ * @param {import('discord.js').GuildMember} member
+ */
+async function applyAfkNickname(member) {
+  if (!member || !member.manageable) return false;
+  const current = member.nickname ?? member.user.username;
+  if (current.startsWith(AFK_NICK_PREFIX)) return true;
+  const base = current.slice(0, MAX_NICK_LENGTH - AFK_NICK_PREFIX.length);
+  try {
+    await member.setNickname(`${AFK_NICK_PREFIX}${base}`, "AFK status set");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove the AFK tag from a member's nickname (restores username if nothing is left)
+ * @param {import('discord.js').GuildMember} member
+ */
+async function removeAfkNickname(member) {
+  if (!member || !member.manageable) return false;
+  const current = member.nickname;
+  if (!current || !current.startsWith(AFK_NICK_PREFIX)) return false;
+  const rest = current.slice(AFK_NICK_PREFIX.length).trim();
+  const base = rest && rest !== member.user.username ? rest.slice(0, MAX_NICK_LENGTH) : null;
+  try {
+    await member.setNickname(base, "AFK status cleared");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Set a member's AFK status
  * @param {string} guildId
  * @param {string} memberId
  * @param {string} reason
+ * @param {import('discord.js').GuildMember} [member]
  */
-async function setAfk(guildId, memberId, reason) {
-  const member = await getMember(guildId, memberId);
+async function setAfk(guildId, memberId, reason, member = null) {
+  const memberData = await getMember(guildId, memberId);
   const clean = (reason || "AFK").replace(/\s+/g, " ").trim().slice(0, MAX_REASON_LENGTH) || "AFK";
-  member.afk = {
+  memberData.afk = {
     reason: clean.replace(/@/g, "@\u200b"),
     since: new Date(),
   };
-  await member.save();
-  return member.afk;
+  await memberData.save();
+  // Fire-and-forget so nickname sync never delays the command reply
+  if (member) applyAfkNickname(member).catch(() => {});
+  return memberData.afk;
 }
 
 /**
  * Clear a member's AFK status
  * @param {string} guildId
  * @param {string} memberId
+ * @param {import('discord.js').GuildMember} [member]
  */
-async function clearAfk(guildId, memberId) {
-  const member = await getMember(guildId, memberId);
-  if (!member.afk?.reason) return false;
-  member.afk = { reason: null, since: null };
-  await member.save();
+async function clearAfk(guildId, memberId, member = null) {
+  const memberData = await getMember(guildId, memberId);
+  if (!memberData.afk?.reason) return false;
+  memberData.afk = { reason: null, since: null };
+  await memberData.save();
+  if (member) removeAfkNickname(member).catch(() => {});
   return true;
 }
 

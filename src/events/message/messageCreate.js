@@ -64,7 +64,7 @@ async function handleAfk(message) {
   const authorAfk = await getAfk(message.guild.id, message.author.id);
   if (authorAfk) {
     const awaySince = authorAfk.since;
-    await clearAfk(message.guild.id, message.author.id);
+    await clearAfk(message.guild.id, message.author.id, message.member);
     const pings = await drainPings(message.guild.id, message.author.id);
 
     const lines = [
