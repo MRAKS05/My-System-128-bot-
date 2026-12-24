@@ -114,6 +114,39 @@ const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const collapseRepeats = (text) => text.replace(REPEAT_RUN, "$1");
 
 /**
+ * Strip decorative runs of the same letter at the start/end of a token
+ * ("wwwwwnigga" -> "nigga"). Requires a run of 3+ identical characters so
+ * ordinary double letters are never touched.
+ * @param {string} token
+ * @returns {string|null}
+ */
+function trimPaddedToken(token) {
+  const len = token.length;
+  if (len < 4) return null;
+
+  let start = 0;
+  const first = token.charCodeAt(0);
+  if (first === token.charCodeAt(1) && first === token.charCodeAt(2)) {
+    let i = 3;
+    while (i < len && token.charCodeAt(i) === first) i++;
+    start = i;
+  }
+
+  let end = len;
+  if (start < len - 1) {
+    const last = token.charCodeAt(len - 1);
+    if (last === token.charCodeAt(len - 2) && last === token.charCodeAt(len - 3)) {
+      let j = len - 4;
+      while (j >= start && token.charCodeAt(j) === last) j--;
+      end = j + 1;
+    }
+  }
+
+  if ((start === 0 && end === len) || end - start < 2) return null;
+  return token.slice(start, end);
+}
+
+/**
  * Normalize text so visually-similar bypasses collapse to the same string
  * @param {string} input
  * @returns {string}
@@ -232,19 +265,34 @@ function findBadWordMatch(text, words) {
 
   const tokens = normalized.match(TOKEN_RE) || [];
 
+  // Tokens padded with decorative repeated letters ("wwwwwnigga", "niggawww")
+  // are tested through their trimmed core. This is only populated for padded
+  // tokens, so normal messages pay no extra regex work.
+  let paddedTokens = null;
+  let paddedText = "";
+  for (const token of tokens) {
+    const trimmed = trimPaddedToken(token);
+    if (!trimmed) continue;
+    if (!paddedTokens) paddedTokens = [];
+    paddedTokens.push(trimmed);
+  }
+  if (paddedTokens) paddedText = paddedTokens.join(" ");
+  const candidateTokens = paddedTokens ? tokens.concat(paddedTokens) : tokens;
+
   // Text with stuffed letters ("niggga", "sluuut") is additionally compared
   // against the repeat-collapsed form of each rule. Non-stuffed tokens are
   // replaced by a non-word marker so they can never join a match.
-  const hasStuffed = tokens.some((token) => REPEAT_TEST.test(token));
+  const hasStuffed = candidateTokens.some((token) => REPEAT_TEST.test(token));
   const stuffed = hasStuffed
-    ? tokens.map((token) => (REPEAT_TEST.test(token) ? collapseRepeats(token) : "\u0000")).join(" ")
+    ? candidateTokens.map((token) => (REPEAT_TEST.test(token) ? collapseRepeats(token) : "\u0000")).join(" ")
     : "";
 
   for (const rule of compileWords(words)) {
     if (rule.patterns.some((pattern) => pattern.test(normalized))) return rule.raw;
+    if (paddedText && rule.patterns.some((pattern) => pattern.test(paddedText))) return rule.raw;
     if (rule.collapsed && stuffed && rule.collapsed.some((pattern) => pattern.test(stuffed))) return rule.raw;
     if (rule.tolerance > 0) {
-      for (const token of tokens) {
+      for (const token of candidateTokens) {
         if (Math.abs(token.length - rule.letters.length) > rule.tolerance) continue;
         if (indelDistance(token, rule.letters) <= rule.tolerance) return rule.raw;
       }
