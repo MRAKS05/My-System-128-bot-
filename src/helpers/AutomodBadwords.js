@@ -30,6 +30,13 @@ const LOOKALIKES = {
   "ß": "ss",
   "þ": "th",
   "ĸ": "k",
+  "ƈ": "c",
+  "ɗ": "d",
+  "ʝ": "j",
+  "ʂ": "s",
+  "ʐ": "z",
+  "ᴄ": "c",
+  "ᴠ": "v",
   // Cyrillic lookalikes
   "а": "a",
   "в": "b",
@@ -55,6 +62,13 @@ const LOOKALIKES = {
   "һ": "h",
   "ӏ": "l",
   "ь": "b",
+  "ѵ": "v",
+  "ҳ": "x",
+  // Armenian lookalikes
+  "ո": "n",
+  "օ": "o",
+  "զ": "q",
+  "ս": "u",
   // Greek lookalikes
   "α": "a",
   "β": "b",

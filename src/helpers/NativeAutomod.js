@@ -4,10 +4,8 @@ const {
   AutoModerationRuleKeywordPresetType,
   AutoModerationRuleTriggerType,
 } = require("discord.js");
-const WarnSystem = require("@helpers/WarnSystem");
 
 const RULE_PREFIX = "System 128 · ";
-const NATIVE_TIMEOUT_SECONDS = 24 * 60 * 60;
 
 const PRESET_MAP = {
   PROFANITY: AutoModerationRuleKeywordPresetType.Profanity,
@@ -65,17 +63,9 @@ const normalizeSignature = (rule) => {
  */
 function buildDesiredRules(settings, guild) {
   const automod = settings.automod || {};
-  // Derive native timeout behavior from the automod ladder (any TIMEOUT rule, or the
-  // final rule's action) rather than the deprecated max_warn/automod.action fields.
-  // Native Discord AutoMod actions run immediately when triggered and do NOT increment
-  // the bot's automod strike counter (see plan §9 for optional native event counting).
-  const ladder = WarnSystem.getLadder(settings, "automod");
-  const lastRule = ladder.length ? ladder[ladder.length - 1] : null;
-  const sharedAction = String(
-    ladder.some((rule) => String(rule.action).toUpperCase() === "TIMEOUT")
-      ? "TIMEOUT"
-      : lastRule?.action || automod.action || "TIMEOUT"
-  ).toUpperCase();
+  // Native Discord AutoMod only blocks the message and alerts the modlog.
+  // Punishments (including timeouts) belong to the bot's automod strike/warning
+  // flow, so native rules must never timeout members on their own.
   const alertChannelId = settings.modlog_channel && guild.channels.cache.has(settings.modlog_channel)
     ? settings.modlog_channel
     : null;
@@ -83,7 +73,7 @@ function buildDesiredRules(settings, guild) {
   const exemptRoles = [...new Set(automod.ignored_roles || [])].slice(0, 20);
   const exemptChannels = [...new Set([...(automod.wh_channels || []), ...(automod.ignored_channels || [])])].slice(0, 50);
 
-  const buildActions = (allowTimeout) => {
+  const buildActions = () => {
     const actions = [
       {
         type: AutoModerationActionType.BlockMessage,
@@ -94,12 +84,6 @@ function buildDesiredRules(settings, guild) {
       actions.push({
         type: AutoModerationActionType.SendAlertMessage,
         metadata: { channel: alertChannelId },
-      });
-    }
-    if (allowTimeout && sharedAction === "TIMEOUT") {
-      actions.push({
-        type: AutoModerationActionType.Timeout,
-        metadata: { durationSeconds: NATIVE_TIMEOUT_SECONDS },
       });
     }
     return actions;
@@ -116,7 +100,7 @@ function buildDesiredRules(settings, guild) {
         "Bad Words",
         AutoModerationRuleTriggerType.Keyword,
         { keywordFilter: badwords },
-        buildActions(true),
+        buildActions(),
         exemptRoles,
         exemptChannels
       )
@@ -136,7 +120,7 @@ function buildDesiredRules(settings, guild) {
         "Flagged Words",
         AutoModerationRuleTriggerType.KeywordPreset,
         { presets },
-        buildActions(false),
+        buildActions(),
         exemptRoles,
         exemptChannels
       )
@@ -153,7 +137,7 @@ function buildDesiredRules(settings, guild) {
           mentionTotalLimit: Math.min(Math.max(Math.trunc(mentionLimit), 1), 50),
           mentionRaidProtectionEnabled: true,
         },
-        buildActions(true),
+        buildActions(),
         exemptRoles,
         exemptChannels
       )
@@ -166,7 +150,7 @@ function buildDesiredRules(settings, guild) {
         "Spam Content",
         AutoModerationRuleTriggerType.Spam,
         undefined,
-        buildActions(false),
+        buildActions(),
         exemptRoles,
         exemptChannels
       )
