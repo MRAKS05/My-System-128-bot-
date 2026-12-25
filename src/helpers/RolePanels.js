@@ -78,10 +78,14 @@ function buildRoleRows(panel, guild, entries, { disabled = false } = {}) {
     for (let i = 0; i < limited.length; i += 5) {
       const chunk = limited.slice(i, i + 5);
       const row = new ActionRowBuilder().addComponents(
-        chunk.map((entry) => {
+        chunk.map((entry, offset) => {
           const role = guild?.roles.cache.get(entry.role_id);
           const button = new ButtonBuilder()
-            .setCustomId(disabled ? "rpb:preview" : `rr:btn:${panel.message_id}:${entry.role_id}`)
+            .setCustomId(
+              disabled
+                ? `rpb:preview:btn:${i + offset}:${entry.role_id}`
+                : `rr:btn:${panel.message_id}:${entry.role_id}`
+            )
             .setLabel(roleLabel(entry, role))
             .setStyle(resolveButtonStyle(entry.style));
           const emoji = parseStoredEmoji(entry.emote);
@@ -96,7 +100,7 @@ function buildRoleRows(panel, guild, entries, { disabled = false } = {}) {
     const limited = entries.slice(0, 25);
     const maxValues = panel.behavior === "UNIQUE" ? 1 : Math.max(1, Math.min(limited.length, 25));
     const menu = new StringSelectMenuBuilder()
-      .setCustomId(disabled ? "rpb:preview" : `rr:select:${panel.message_id}`)
+      .setCustomId(disabled ? "rpb:preview:select" : `rr:select:${panel.message_id}`)
       .setPlaceholder("Select your roles")
       .setMinValues(0)
       .setMaxValues(maxValues)

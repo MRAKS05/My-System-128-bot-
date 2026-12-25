@@ -130,7 +130,7 @@ function buildPreviewRows(draft, guild) {
   if (!entries.length) return [];
   if (draft.layout === "SELECT") {
     const menu = new StringSelectMenuBuilder()
-      .setCustomId("rpb:preview")
+      .setCustomId("rpb:preview:select")
       .setPlaceholder("Preview: select your roles")
       .setMinValues(0)
       .setMaxValues(draft.behavior === "UNIQUE" ? 1 : Math.min(entries.length, 25))
@@ -152,17 +152,17 @@ function buildPreviewRows(draft, guild) {
   }
   if (draft.layout === "BUTTON") {
     const row = new ActionRowBuilder();
-    for (const entry of entries.slice(0, 5)) {
+    entries.slice(0, 5).forEach((entry, index) => {
       const role = guild.roles.cache.get(entry.role_id);
       const button = new ButtonBuilder()
-        .setCustomId("rpb:preview")
+        .setCustomId(`rpb:preview:btn:${index}:${entry.role_id}`)
         .setLabel(String(entry.label || role?.name || "Role").slice(0, 80))
         .setStyle(resolveButtonStyle(entry.style))
         .setDisabled(true);
       const emoji = parseStoredEmoji(entry.emote);
       if (emoji) button.setEmoji(emoji);
       row.addComponents(button);
-    }
+    });
     return [row];
   }
   return [];
