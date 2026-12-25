@@ -23,7 +23,7 @@ const {
 } = require("@helpers/BuilderSession");
 const { getSettings } = require("@schemas/Guild");
 const { createPanel, setPanelRoles, deletePanel } = require("@schemas/ReactionRoles");
-const { buildRoleRows, ensurePanelReactions } = require("@helpers/RolePanels");
+const { buildRoleRows, ensurePanelReactions, displayEmoji } = require("@helpers/RolePanels");
 const { resolveRoleForPanel, validatePanelEntries } = require("@helpers/RolePanelRules");
 const { error } = require("@helpers/Logger");
 
@@ -99,6 +99,41 @@ function roleLimitFor(layout) {
   return ROLE_LIMITS[layout] || 25;
 }
 
+function defaultReactionEmoji(index) {
+  return REACTION_EMOJIS[index] || "💠";
+}
+
+function effectiveRoleEmote(data, entry, index) {
+  if (entry?.emote) return entry.emote;
+  return data.roleLayout === "REACTION" ? defaultReactionEmoji(index) : "";
+}
+
+function roleEmoteInputValue(guild, emote) {
+  if (!emote) return "";
+  if (/^\d{15,21}$/.test(emote)) {
+    const custom = guild?.emojis?.cache?.get(emote);
+    return custom ? custom.toString() : emote;
+  }
+  return emote;
+}
+
+function parseRoleEmojiInput(input, guild) {
+  const raw = String(input || "").trim();
+  if (!raw) return { emote: "" };
+  if (/^\d{15,21}$/.test(raw)) {
+    if (!guild.emojis.cache.has(raw)) return { error: "That custom emoji does not belong to this server." };
+    return { emote: raw };
+  }
+  const parsed = parseEmoji(raw);
+  if (!parsed) return { error: "Invalid emoji." };
+  if (parsed.id) {
+    if (!guild.emojis.cache.has(parsed.id)) return { error: "That custom emoji does not belong to this server." };
+    return { emote: parsed.id };
+  }
+  if (!parsed.name) return { error: "Invalid emoji." };
+  return { emote: parsed.name };
+}
+
 function totalText(data) {
   const buttonText = (data.buttons || []).reduce((sum, item) => sum + String(item.label || "").length, 0);
   const roleText = (data.roles || []).reduce((sum, item) => sum + String(item.label || "").length, 0);
@@ -150,10 +185,7 @@ function buildRoleEntries(data) {
   return (data.roles || []).map((entry, index) => ({
     role_id: entry.role_id,
     label: String(entry.label || "Role").slice(0, 80),
-    emote:
-      data.roleLayout === "REACTION"
-        ? entry.emote || REACTION_EMOJIS[index] || "💠"
-        : entry.emote || "",
+    emote: effectiveRoleEmote(data, entry, index),
     style: entry.style || "secondary",
     description: entry.description || "",
   }));
@@ -205,7 +237,9 @@ function buildEmbedCard(data, client, guild, messageId = null) {
   if ((data.roles || []).length > 0 && data.roleLayout === "REACTION") {
     const entries = buildRoleEntries(data);
     bodyBlocks.push(
-      `**React to claim a role:**\n${entries.map((entry) => `${entry.emote} — **${entry.label}**`).join("\n")}`
+      `**React to claim a role:**\n${entries
+        .map((entry) => `${displayEmoji(guild, entry.emote)}— **${entry.label}**`)
+        .join("\n")}`
     );
   }
   return accentCard({
@@ -282,43 +316,71 @@ function buildControls(session, guild) {
   if (data.roles.length >= limit) roleMenu.setDisabled(true);
   rows.push(new ActionRowBuilder().addComponents(roleMenu));
 
-  rows.push(
-    new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId(`eb:rolelayout:${sid}`)
-        .setPlaceholder(`Role layout: ${roleLayoutLabel(data.roleLayout)}`)
-        .setMinValues(1)
-        .setMaxValues(1)
-        .addOptions(
-          ROLE_LAYOUTS.map((option) => ({
-            label: option.label.slice(0, 100),
-            value: option.value,
-            description: option.description.slice(0, 100),
-            default: data.roleLayout === option.value,
-          }))
-        )
-    )
-  );
-
-  rows.push(
-    new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId(`eb:rolebehavior:${sid}`)
-        .setPlaceholder(`Role behaviour: ${roleBehaviorLabel(data.roleBehavior)}`)
-        .setMinValues(1)
-        .setMaxValues(1)
-        .addOptions(
-          ROLE_BEHAVIORS.map((option) => ({
-            label: option.label.slice(0, 100),
-            value: option.value,
-            description: option.description.slice(0, 100),
-            default: data.roleBehavior === option.value,
-          }))
-        )
-    )
-  );
-
   if ((data.roles || []).length > 0) {
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`eb:rolelayout:${sid}`)
+          .setPlaceholder(`Role layout: ${roleLayoutLabel(data.roleLayout)}`)
+          .setMinValues(1)
+          .setMaxValues(1)
+          .addOptions(
+            ROLE_LAYOUTS.map((option) => ({
+              label: option.label.slice(0, 100),
+              value: option.value,
+              description: option.description.slice(0, 100),
+              default: data.roleLayout === option.value,
+            }))
+          )
+      )
+    );
+
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`eb:rolebehavior:${sid}`)
+          .setPlaceholder(`Role behaviour: ${roleBehaviorLabel(data.roleBehavior)}`)
+          .setMinValues(1)
+          .setMaxValues(1)
+          .addOptions(
+            ROLE_BEHAVIORS.map((option) => ({
+              label: option.label.slice(0, 100),
+              value: option.value,
+              description: option.description.slice(0, 100),
+              default: data.roleBehavior === option.value,
+            }))
+          )
+      )
+    );
+
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`eb:roleemoji:${sid}`)
+          .setPlaceholder(
+            data.roleLayout === "REACTION"
+              ? "Pick a role to set its reaction emoji..."
+              : "Pick a role to set its emoji..."
+          )
+          .setMinValues(1)
+          .setMaxValues(1)
+          .addOptions(
+            data.roles.slice(0, 25).map((entry, index) => {
+              const emote = effectiveRoleEmote(data, entry, index);
+              const current = emote ? displayEmoji(guild, emote).trim() || "custom emoji" : "none";
+              return {
+                label: String(entry.label || "Role").slice(0, 100),
+                value: entry.role_id,
+                description: (data.roleLayout === "REACTION" ? `Reaction: ${current}` : `Emoji: ${current}`).slice(
+                  0,
+                  100
+                ),
+              };
+            })
+          )
+      )
+    );
+
     rows.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
@@ -366,7 +428,7 @@ function buildPreviewCard(session, guild) {
   if ((data.roles || []).length > 0) {
     const entries = buildRoleEntries(data);
     const lines = entries
-      .map((entry) => `• ${entry.emote ? `${entry.emote} ` : ""}**${entry.label}**`)
+      .map((entry) => `• ${entry.emote ? displayEmoji(guild, entry.emote) : ""}**${entry.label}**`)
       .join("\n");
     body.push(
       `**Role options (${entries.length}/${roleLimitFor(data.roleLayout)}):** ${roleLayoutLabel(
@@ -550,6 +612,30 @@ function buildAddButtonModal(session) {
     );
 }
 
+function buildRoleEmojiModal(session, entry, guild) {
+  const data = session.data;
+  const index = (data.roles || []).findIndex((item) => item.role_id === entry.role_id);
+  const current = effectiveRoleEmote(data, entry, Math.max(index, 0));
+  const role = guild.roles.cache.get(entry.role_id);
+  const label = String(entry.label || role?.name || "Role").slice(0, 45);
+  return new ModalBuilder()
+    .setCustomId(`eb:roleemojimodal:${session.id}:${entry.role_id}`)
+    .setTitle(`Emoji for ${label}`.slice(0, 45))
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("emoji")
+            .setLabel(data.roleLayout === "REACTION" ? "Reaction emoji (blank = default)" : "Emoji (optional)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(100)
+            .setRequired(false),
+          roleEmoteInputValue(guild, current).slice(0, 100)
+        )
+      )
+    );
+}
+
 function applyContentModal(interaction, session) {
   const data = session.data;
   const heading = interaction.fields.getTextInputValue("heading").trim();
@@ -628,6 +714,46 @@ function applyAddButtonModal(interaction, session, guild) {
   }
   data.buttons = next.buttons;
   clearMessages(data);
+}
+
+function applyRoleEmojiModal(interaction, session, roleId, guild) {
+  const data = session.data;
+  const roles = data.roles || [];
+  const index = roles.findIndex((entry) => entry.role_id === roleId);
+  if (index === -1) {
+    data.error = "That role is no longer attached to this embed.";
+    return;
+  }
+  const parsed = parseRoleEmojiInput(interaction.fields.getTextInputValue("emoji"), guild);
+  if (parsed.error) {
+    data.error = parsed.error;
+    return;
+  }
+  const entry = roles[index];
+  const roleLabel = entry.label || guild.roles.cache.get(roleId)?.name || "Role";
+  if (data.roleLayout === "REACTION") {
+    const nextEmote = parsed.emote || defaultReactionEmoji(index);
+    const conflict = roles.find((other, otherIndex) => {
+      if (otherIndex === index) return false;
+      return effectiveRoleEmote(data, other, otherIndex) === nextEmote;
+    });
+    if (conflict) {
+      const conflictLabel = conflict.label || guild.roles.cache.get(conflict.role_id)?.name || "another role";
+      const emojiText = displayEmoji(guild, nextEmote).trim() || nextEmote;
+      data.error = `${emojiText} is already used by **${conflictLabel}** — pick a unique reaction.`.slice(0, 500);
+      return;
+    }
+  }
+  entry.emote = parsed.emote;
+  clearMessages(data);
+  if (parsed.emote) {
+    data.notice = `Updated emoji for **${roleLabel}**.`;
+  } else {
+    data.notice =
+      data.roleLayout === "REACTION"
+        ? `Cleared emoji for **${roleLabel}** — using the default reaction.`
+        : `Cleared emoji for **${roleLabel}**.`;
+  }
 }
 
 async function applyRoleSelect(interaction, session, guild) {
@@ -726,6 +852,18 @@ async function sendEmbed(session, guild, client) {
       data.error = `${roleLayoutLabel(data.roleLayout)} supports at most ${limit} role(s).`;
       data.notice = null;
       return;
+    }
+    if (data.roleLayout === "REACTION") {
+      const seen = new Map();
+      for (const entry of roleEntries) {
+        if (!entry.emote) continue;
+        if (seen.has(entry.emote)) {
+          data.error = `Reaction roles need a unique emoji per role — **${entry.label}** duplicates **${seen.get(entry.emote)}**.`;
+          data.notice = null;
+          return;
+        }
+        seen.set(entry.emote, entry.label);
+      }
     }
     const { issues } = validatePanelEntries(guild, roleEntries);
     if (issues.length > 0) {
@@ -850,6 +988,7 @@ async function handleInteraction(interaction) {
         }
       } else if (action === "imagesmodal") applyImagesModal(interaction, session);
       else if (action === "addbtnmodal") applyAddButtonModal(interaction, session, guild);
+      else if (action === "roleemojimodal") applyRoleEmojiModal(interaction, session, parts[3], guild);
       else return;
       return updateEditor(interaction, buildEditorCards(session, guild));
     }
@@ -902,6 +1041,12 @@ async function handleInteraction(interaction) {
         clearMessages(data);
         data.notice = `Role behaviour set to ${roleBehaviorLabel(behavior)}.`;
         return updateEditor(interaction, buildEditorCards(session, guild));
+      }
+      if (action === "roleemoji") {
+        const roleId = interaction.values[0];
+        const entry = (data.roles || []).find((item) => item.role_id === roleId);
+        if (!entry) return;
+        return interaction.showModal(buildRoleEmojiModal(session, entry, guild));
       }
       if (action === "removerole") {
         const roleId = interaction.values[0];
