@@ -1,5 +1,6 @@
 const { ApplicationCommandOptionType } = require("discord.js");
 const ResponseUI = require("@helpers/ResponseUI");
+const { markBotDeleted } = require("@helpers/BotDeleted");
 
 const MESSAGE_LINK = /^https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/i;
 const SNOWFLAKE = /^\d{17,20}$/;
@@ -160,6 +161,7 @@ async function removeMessage(target, by) {
   }
 
   try {
+    markBotDeleted(message.id);
     await message.delete(`Removed by ${by}`);
     return ResponseUI.box(
       "MESSAGE REMOVED",
