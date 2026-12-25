@@ -22,7 +22,8 @@ const {
   deleteEditor,
 } = require("@helpers/BuilderSession");
 const { getSettings } = require("@schemas/Guild");
-const { createPanel, setPanelRoles, deletePanel } = require("@schemas/ReactionRoles");
+const { createPanel, setPanelRoles, deletePanel, getPanelByMessage } = require("@schemas/ReactionRoles");
+const { getEmbedRecord, listEmbedRecords, saveEmbedRecord, deleteEmbedRecord } = require("@schemas/EmbedMessages");
 const { buildRoleRows, ensurePanelReactions, displayEmoji } = require("@helpers/RolePanels");
 const { resolveRoleForPanel, validatePanelEntries } = require("@helpers/RolePanelRules");
 const { error } = require("@helpers/Logger");
@@ -71,6 +72,8 @@ const REACTION_EMOJIS = [
 
 function createDraft(channelId = null) {
   return {
+    mode: "create",
+    messageId: null,
     channelId: channelId || null,
     accent: EMBED_COLORS.BOT_EMBED,
     heading: "",
@@ -85,6 +88,33 @@ function createDraft(channelId = null) {
     notice: null,
     sentCount: 0,
   };
+}
+
+function draftFromRecord(record) {
+  const draft = createDraft(record.channel_id);
+  draft.mode = "edit";
+  draft.messageId = record.message_id;
+  draft.accent = record.accent || EMBED_COLORS.BOT_EMBED;
+  draft.heading = record.heading || "";
+  draft.body = record.body || "";
+  draft.footer = record.footer || "";
+  draft.images = Array.isArray(record.images) ? record.images.slice(0, 10) : [];
+  draft.buttons = (record.buttons || []).map((item) => ({
+    label: item.label || "Open",
+    url: item.url,
+    emoji: item.emoji ?? null,
+    style: item.style || "",
+  }));
+  draft.roles = (record.roles || []).map((entry) => ({
+    role_id: entry.role_id,
+    label: entry.label || "",
+    emote: entry.emote || "",
+    style: entry.style || "secondary",
+    description: entry.description || "",
+  }));
+  draft.roleLayout = record.role_layout || "BUTTON";
+  draft.roleBehavior = record.role_behavior || "TOGGLE";
+  return draft;
 }
 
 function roleLayoutLabel(layout) {
@@ -356,25 +386,22 @@ function buildControls(session, guild) {
     rows.push(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
-          .setCustomId(`eb:roleemoji:${sid}`)
-          .setPlaceholder(
-            data.roleLayout === "REACTION"
-              ? "Pick a role to set its reaction emoji..."
-              : "Pick a role to set its emoji..."
-          )
+          .setCustomId(`eb:roleedit:${sid}`)
+          .setPlaceholder("Edit a role option (label / emoji / style)...")
           .setMinValues(1)
           .setMaxValues(1)
           .addOptions(
             data.roles.slice(0, 25).map((entry, index) => {
               const emote = effectiveRoleEmote(data, entry, index);
-              const current = emote ? displayEmoji(guild, emote).trim() || "custom emoji" : "none";
+              const current = emote ? displayEmoji(guild, emote).trim() || "custom emoji" : "";
+              const bits = [];
+              if (current) bits.push(current);
+              if (entry.style) bits.push(entry.style);
+              if (entry.description) bits.push(entry.description);
               return {
                 label: String(entry.label || "Role").slice(0, 100),
                 value: entry.role_id,
-                description: (data.roleLayout === "REACTION" ? `Reaction: ${current}` : `Emoji: ${current}`).slice(
-                  0,
-                  100
-                ),
+                description: (bits.join(" · ") || "Edit label, emoji, description or style").slice(0, 100),
               };
             })
           )
@@ -402,19 +429,25 @@ function buildControls(session, guild) {
   const channelMenu = new ChannelSelectMenuBuilder()
     .setCustomId(`eb:channel:${sid}`)
     .setPlaceholder(
-      data.channelId
-        ? `Destination: #${guild.channels.cache.get(data.channelId)?.name || data.channelId}`
-        : "Choose a destination channel..."
+      data.mode === "edit"
+        ? `Editing in #${guild.channels.cache.get(data.channelId)?.name || data.channelId} (channel locked)`
+        : data.channelId
+          ? `Destination: #${guild.channels.cache.get(data.channelId)?.name || data.channelId}`
+          : "Choose a destination channel..."
     )
     .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
     .setMinValues(1)
     .setMaxValues(1);
   if (data.channelId && guild.channels.cache.has(data.channelId)) channelMenu.addDefaultChannels(data.channelId);
+  if (data.mode === "edit") channelMenu.setDisabled(true);
   rows.push(new ActionRowBuilder().addComponents(channelMenu));
 
   rows.push(
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`eb:send:${sid}`).setLabel("Send").setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`eb:send:${sid}`)
+        .setLabel(data.mode === "edit" ? "Save changes" : "Send")
+        .setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(`eb:close:${sid}`).setLabel("Close").setStyle(ButtonStyle.Danger)
     )
   );
@@ -462,6 +495,9 @@ function buildControlsCard(session, guild) {
     `**Images:** ${data.images.length}/10 · **Link buttons:** ${data.buttons.length}/5 · **Role options:** ${roleSummary}`,
     "-# SYSTEM 128 theme is applied automatically — set the main text with **Content**, then attach roles if needed.",
   ];
+  if (data.mode === "edit") {
+    status.splice(1, 0, `-# Editing /embed post \`${data.messageId}\` (channel cannot be moved).`);
+  }
   if ((data.roles || []).length > 0) {
     const { issues } = validatePanelEntries(guild, buildRoleEntries(data));
     if (issues.length > 0) {
@@ -612,16 +648,26 @@ function buildAddButtonModal(session) {
     );
 }
 
-function buildRoleEmojiModal(session, entry, guild) {
+function buildRoleEditModal(session, entry, guild) {
   const data = session.data;
   const index = (data.roles || []).findIndex((item) => item.role_id === entry.role_id);
   const current = effectiveRoleEmote(data, entry, Math.max(index, 0));
   const role = guild.roles.cache.get(entry.role_id);
-  const label = String(entry.label || role?.name || "Role").slice(0, 45);
   return new ModalBuilder()
-    .setCustomId(`eb:roleemojimodal:${session.id}:${entry.role_id}`)
-    .setTitle(`Emoji for ${label}`.slice(0, 45))
+    .setCustomId(`eb:roleeditmodal:${session.id}:${entry.role_id}`)
+    .setTitle("Edit role option")
     .addComponents(
+      new ActionRowBuilder().addComponents(
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("label")
+            .setLabel("Label")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(80)
+            .setRequired(false),
+          String(entry.label || role?.name || "").slice(0, 80)
+        )
+      ),
       new ActionRowBuilder().addComponents(
         inputWithValue(
           new TextInputBuilder()
@@ -631,6 +677,28 @@ function buildRoleEmojiModal(session, entry, guild) {
             .setMaxLength(100)
             .setRequired(false),
           roleEmoteInputValue(guild, current).slice(0, 100)
+        )
+      ),
+      new ActionRowBuilder().addComponents(
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("description")
+            .setLabel("Description (dropdown, optional)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(100)
+            .setRequired(false),
+          String(entry.description || "").slice(0, 100)
+        )
+      ),
+      new ActionRowBuilder().addComponents(
+        inputWithValue(
+          new TextInputBuilder()
+            .setCustomId("style")
+            .setLabel("Button style (optional)")
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(20)
+            .setRequired(false),
+          String(entry.style || "").slice(0, 20)
         )
       )
     );
@@ -716,7 +784,7 @@ function applyAddButtonModal(interaction, session, guild) {
   clearMessages(data);
 }
 
-function applyRoleEmojiModal(interaction, session, roleId, guild) {
+function applyRoleEditModal(interaction, session, roleId, guild) {
   const data = session.data;
   const roles = data.roles || [];
   const index = roles.findIndex((entry) => entry.role_id === roleId);
@@ -729,8 +797,15 @@ function applyRoleEmojiModal(interaction, session, roleId, guild) {
     data.error = parsed.error;
     return;
   }
+  const style = interaction.fields.getTextInputValue("style").trim().toLowerCase();
+  if (style && !BUTTON_STYLES.includes(style)) {
+    data.error = "Button style must be primary, secondary, success or danger.";
+    return;
+  }
   const entry = roles[index];
-  const roleLabel = entry.label || guild.roles.cache.get(roleId)?.name || "Role";
+  const role = guild.roles.cache.get(roleId);
+  const label = interaction.fields.getTextInputValue("label").trim();
+  const nextLabel = (label || entry.label || role?.name || "Role").slice(0, 80);
   if (data.roleLayout === "REACTION") {
     const nextEmote = parsed.emote || defaultReactionEmoji(index);
     const conflict = roles.find((other, otherIndex) => {
@@ -744,16 +819,21 @@ function applyRoleEmojiModal(interaction, session, roleId, guild) {
       return;
     }
   }
-  entry.emote = parsed.emote;
-  clearMessages(data);
-  if (parsed.emote) {
-    data.notice = `Updated emoji for **${roleLabel}**.`;
-  } else {
-    data.notice =
-      data.roleLayout === "REACTION"
-        ? `Cleared emoji for **${roleLabel}** — using the default reaction.`
-        : `Cleared emoji for **${roleLabel}**.`;
+  const nextEntry = {
+    ...entry,
+    label: nextLabel,
+    emote: parsed.emote,
+    description: interaction.fields.getTextInputValue("description").trim().slice(0, 100),
+    style,
+  };
+  const nextRoles = roles.map((item, itemIndex) => (itemIndex === index ? nextEntry : item));
+  if (totalText({ ...data, roles: nextRoles }) > MAX_TEXT_CHARS) {
+    data.error = `Total embed text must be ${MAX_TEXT_CHARS} characters or less.`;
+    return;
   }
+  data.roles = nextRoles;
+  clearMessages(data);
+  data.notice = `Updated role option **${nextLabel}**.`;
 }
 
 async function applyRoleSelect(interaction, session, guild) {
@@ -809,8 +889,141 @@ function hasContent(data) {
   );
 }
 
+function validateRoleEntriesForSend(data, guild) {
+  const roleEntries = buildRoleEntries(data);
+  if (roleEntries.length > 0) {
+    const limit = roleLimitFor(data.roleLayout);
+    if (roleEntries.length > limit) {
+      return { roleEntries: null, error: `${roleLayoutLabel(data.roleLayout)} supports at most ${limit} role(s).` };
+    }
+    if (data.roleLayout === "REACTION") {
+      const seen = new Map();
+      for (const entry of roleEntries) {
+        if (!entry.emote) continue;
+        if (seen.has(entry.emote)) {
+          return {
+            roleEntries: null,
+            error: `Reaction roles need a unique emoji per role — **${entry.label}** duplicates **${seen.get(entry.emote)}**.`,
+          };
+        }
+        seen.set(entry.emote, entry.label);
+      }
+    }
+    const { issues } = validatePanelEntries(guild, roleEntries);
+    if (issues.length > 0) {
+      return {
+        roleEntries: null,
+        error: `Fix or remove these roles first: ${issues
+          .slice(0, 3)
+          .map((item) => `${item.label} (${item.issue})`)
+          .join("; ")}`.slice(0, 500),
+      };
+    }
+  }
+  return { roleEntries, error: null };
+}
+
+async function enableReactionRoles(guild) {
+  const settings = await getSettings(guild);
+  if (!settings.reaction_roles) settings.reaction_roles = { enabled: true };
+  else settings.reaction_roles.enabled = true;
+  await settings.save();
+}
+
+async function saveEditedEmbed(session, guild, client) {
+  const data = session.data;
+  const fail = (message) => {
+    data.error = message;
+    data.notice = null;
+  };
+  if (!hasContent(data)) return fail("Add some content before saving.");
+  if (totalText(data) > MAX_TEXT_CHARS) {
+    return fail(`Total embed text must be ${MAX_TEXT_CHARS} characters or less.`);
+  }
+  const record = await getEmbedRecord(data.messageId);
+  if (!record || record.guild_id !== guild.id) {
+    return fail("This post was not created by /embed, so it can't be edited here.");
+  }
+  data.channelId = record.channel_id;
+  const channel =
+    guild.channels.cache.get(record.channel_id) || (await guild.channels.fetch(record.channel_id).catch(() => null));
+  if (!channel || !channel.isTextBased()) {
+    await deleteEmbedRecord(data.messageId).catch(() => {});
+    await deletePanel(data.messageId).catch(() => {});
+    return fail("The channel for this embed no longer exists — stale records were cleaned up.");
+  }
+  const message = await channel.messages.fetch(data.messageId).catch(() => null);
+  if (!message) {
+    await deleteEmbedRecord(data.messageId).catch(() => {});
+    await deletePanel(data.messageId).catch(() => {});
+    return fail("That /embed message was deleted — its stale role panel data was cleaned up.");
+  }
+  const me = guild.members.me;
+  const perms = me ? channel.permissionsFor(me) : null;
+  const needed = ["ViewChannel", "SendMessages"];
+  if ((data.roles || []).length > 0 && data.roleLayout === "REACTION") {
+    needed.push("AddReactions", "ReadMessageHistory", "ManageMessages");
+  }
+  if (!perms || !perms.has(needed)) {
+    return fail(`I need these permissions in ${channel.toString()}: ${needed.join(", ")}.`);
+  }
+  const { roleEntries, error: roleError } = validateRoleEntriesForSend(data, guild);
+  if (roleError) return fail(roleError);
+
+  const existingPanel = await getPanelByMessage(message.id);
+  const recordData = { ...data, roles: roleEntries };
+  try {
+    if (roleEntries.length === 0) {
+      const card = buildEmbedCard(data, client, guild, null);
+      await editV2(message, [card]);
+      if (existingPanel) await deletePanel(message.id).catch(() => {});
+      if (
+        (existingPanel?.mode === "REACTION" || message.reactions.cache.size > 0) &&
+        me?.permissions.has("ManageMessages")
+      ) {
+        await message.reactions.removeAll().catch(() => {});
+      }
+      await saveEmbedRecord({ guildId: guild.id, channelId: channel.id, messageId: message.id, data: recordData });
+      data.roles = roleEntries;
+      data.error = null;
+      data.notice = `saved changes in ${channel.toString()} — ${message.url}`;
+      return;
+    }
+
+    await enableReactionRoles(guild);
+    const created = await createPanel({
+      guildId: guild.id,
+      channelId: channel.id,
+      messageId: message.id,
+      mode: data.roleLayout,
+      behavior: data.roleBehavior,
+      title: (data.heading || "Role Panel").slice(0, 256),
+      description: (data.body || "").slice(0, 1000),
+      color: data.accent,
+    });
+    const panel = await setPanelRoles(created.message_id, roleEntries);
+    const finalCard = buildEmbedCard(data, client, guild, message.id);
+    await editV2(message, [finalCard]);
+    if (data.roleLayout === "REACTION") {
+      const fresh = await channel.messages.fetch(message.id).catch(() => message);
+      if (fresh) await ensurePanelReactions(fresh, panel, guild);
+    } else if (existingPanel?.mode === "REACTION" && me?.permissions.has("ManageMessages")) {
+      await message.reactions.removeAll().catch(() => {});
+    }
+    await saveEmbedRecord({ guildId: guild.id, channelId: channel.id, messageId: message.id, data: recordData });
+    data.roles = roleEntries;
+    data.error = null;
+    data.notice = `saved changes in ${channel.toString()} — ${message.url} (with ${roleEntries.length} role option(s))`;
+  } catch (ex) {
+    error("embedBuilder edit", ex);
+    fail("Failed to update the embed. Check my permissions and try again.");
+  }
+}
+
 async function sendEmbed(session, guild, client) {
   const data = session.data;
+  if (data.mode === "edit" && data.messageId) return saveEditedEmbed(session, guild, client);
+
   if (!hasContent(data)) {
     data.error = "Add some content before sending.";
     data.notice = null;
@@ -845,53 +1058,27 @@ async function sendEmbed(session, guild, client) {
     return;
   }
 
-  const roleEntries = buildRoleEntries(data);
-  if (roleEntries.length > 0) {
-    const limit = roleLimitFor(data.roleLayout);
-    if (roleEntries.length > limit) {
-      data.error = `${roleLayoutLabel(data.roleLayout)} supports at most ${limit} role(s).`;
-      data.notice = null;
-      return;
-    }
-    if (data.roleLayout === "REACTION") {
-      const seen = new Map();
-      for (const entry of roleEntries) {
-        if (!entry.emote) continue;
-        if (seen.has(entry.emote)) {
-          data.error = `Reaction roles need a unique emoji per role — **${entry.label}** duplicates **${seen.get(entry.emote)}**.`;
-          data.notice = null;
-          return;
-        }
-        seen.set(entry.emote, entry.label);
-      }
-    }
-    const { issues } = validatePanelEntries(guild, roleEntries);
-    if (issues.length > 0) {
-      data.error = `Fix or remove these roles first: ${issues
-        .slice(0, 3)
-        .map((item) => `${item.label} (${item.issue})`)
-        .join("; ")}`.slice(0, 500);
-      data.notice = null;
-      return;
-    }
+  const { roleEntries, error: roleError } = validateRoleEntriesForSend(data, guild);
+  if (roleError) {
+    data.error = roleError;
+    data.notice = null;
+    return;
   }
 
   let sent = null;
   try {
+    const recordData = { ...data, roles: roleEntries };
     if (roleEntries.length === 0) {
       const card = buildEmbedCard(data, client, guild, null);
       sent = await sendV2(channel, [card]);
+      await saveEmbedRecord({ guildId: guild.id, channelId: channel.id, messageId: sent.id, data: recordData });
       data.sentCount += 1;
       data.error = null;
       data.notice = `posted in ${channel.toString()} — ${sent.url}`;
       return;
     }
 
-    const settings = await getSettings(guild);
-    if (!settings.reaction_roles) settings.reaction_roles = { enabled: true };
-    else settings.reaction_roles.enabled = true;
-    await settings.save();
-
+    await enableReactionRoles(guild);
     const baseCard = buildEmbedCard(data, client, guild, null);
     sent = await sendV2(channel, [baseCard]);
     const created = await createPanel({
@@ -911,6 +1098,7 @@ async function sendEmbed(session, guild, client) {
       const message = await channel.messages.fetch(sent.id).catch(() => null);
       if (message) await ensurePanelReactions(message, panel, guild);
     }
+    await saveEmbedRecord({ guildId: guild.id, channelId: channel.id, messageId: sent.id, data: recordData });
     data.sentCount += 1;
     data.error = null;
     data.notice = `posted in ${channel.toString()} — ${sent.url} (with ${roleEntries.length} role option(s))`;
@@ -918,11 +1106,20 @@ async function sendEmbed(session, guild, client) {
     error("embedBuilder send", ex);
     if (sent) {
       await deletePanel(sent.id).catch(() => {});
+      await deleteEmbedRecord(sent.id).catch(() => {});
       await sent.delete().catch(() => {});
     }
     data.error = "Failed to send the embed. Check my permissions and try again.";
     data.notice = null;
   }
+}
+
+async function fetchEmbedMessage(guild, record) {
+  const channel =
+    guild.channels.cache.get(record.channel_id) || (await guild.channels.fetch(record.channel_id).catch(() => null));
+  if (!channel?.isTextBased?.()) return null;
+  const message = await channel.messages.fetch(record.message_id).catch(() => null);
+  return message ? { channel, message } : null;
 }
 
 async function openEditor(interaction, channel) {
@@ -933,6 +1130,72 @@ async function openEditor(interaction, channel) {
     data: createDraft(channel?.id || null),
   });
   return updateEditor(interaction, buildEditorCards(session, interaction.guild));
+}
+
+async function openEditEditor(interaction, record) {
+  const existing = await fetchEmbedMessage(interaction.guild, record);
+  if (!existing) {
+    await deleteEmbedRecord(record.message_id).catch(() => {});
+    await deletePanel(record.message_id).catch(() => {});
+    const message = "That /embed message was deleted — stale records were cleaned up.";
+    if (interaction.isMessageComponent()) return respondEphemeral(interaction, message);
+    return interaction.editReply(message);
+  }
+  const session = createSession({
+    type: "eb",
+    guildId: interaction.guildId,
+    userId: interaction.user.id,
+    data: draftFromRecord(record),
+  });
+  return updateEditor(interaction, buildEditorCards(session, interaction.guild));
+}
+
+function buildEmbedSelectorCard(records, guild) {
+  const options = records.slice(0, 25).map((record) => {
+    const channel = guild.channels.cache.get(record.channel_id);
+    const heading = record.heading || record.body || "Untitled embed";
+    return {
+      label: String(heading).slice(0, 100),
+      value: record.message_id,
+      description: `${channel ? `#${channel.name}` : record.channel_id} · ${(record.roles || []).length} role(s) · ${record.role_layout || "BUTTON"}`.slice(
+        0,
+        100
+      ),
+    };
+  });
+  const row = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("eb:selectembed")
+      .setPlaceholder("Choose a /embed post to edit...")
+      .setMinValues(1)
+      .setMaxValues(1)
+      .addOptions(options)
+  );
+  return accentCard({
+    accent: EMBED_COLORS.BOT_EMBED,
+    eyebrow: "SYSTEM 128 // EMBED EDITOR",
+    heading: "Edit a /embed post",
+    body: "Select an existing embed created by `/embed` to edit its content, style, images, buttons and role options.",
+    rows: [row],
+    footer: "SYSTEM 128 // embed editor",
+  });
+}
+
+async function openEmbedEditorById(interaction, messageId) {
+  const record = await getEmbedRecord(messageId);
+  if (!record || record.guild_id !== interaction.guildId) {
+    return interaction.editReply("That message was not created by `/embed`, so it can't be edited here.");
+  }
+  return openEditEditor(interaction, record);
+}
+
+async function openEditPicker(interaction) {
+  const records = await listEmbedRecords(interaction.guildId);
+  if (records.length === 0) {
+    return interaction.editReply("No embeds created by `/embed` were found in this server. Use `/embed` to create one.");
+  }
+  const card = buildEmbedSelectorCard(records, interaction.guild);
+  return updateEditor(interaction, [card]);
 }
 
 /**
@@ -946,6 +1209,15 @@ async function handleInteraction(interaction) {
     const parts = interaction.customId.split(":");
     const action = parts[1];
     const sid = parts[2];
+    if (action === "selectembed") {
+      if (!interaction.isStringSelectMenu()) return;
+      await interaction.deferUpdate().catch(() => {});
+      const record = await getEmbedRecord(interaction.values[0]);
+      if (!record || record.guild_id !== interaction.guildId) {
+        return respondEphemeral(interaction, "That /embed post no longer exists.");
+      }
+      return openEditEditor(interaction, record);
+    }
     const owned = getOwnedSession(interaction, sid, "eb");
     if (!owned.session) return respondEphemeral(interaction, owned.error);
     session = owned.session;
@@ -988,16 +1260,23 @@ async function handleInteraction(interaction) {
         }
       } else if (action === "imagesmodal") applyImagesModal(interaction, session);
       else if (action === "addbtnmodal") applyAddButtonModal(interaction, session, guild);
-      else if (action === "roleemojimodal") applyRoleEmojiModal(interaction, session, parts[3], guild);
+      else if (action === "roleeditmodal") applyRoleEditModal(interaction, session, parts[3], guild);
       else return;
       return updateEditor(interaction, buildEditorCards(session, guild));
     }
 
     if (interaction.isChannelSelectMenu()) {
       if (action !== "channel") return;
-      data.channelId = interaction.values[0];
-      clearMessages(data);
-      data.notice = `Destination set to ${guild.channels.cache.get(data.channelId)?.toString() || `<#${data.channelId}>`}.`;
+      if (data.mode === "edit") {
+        data.error = "Moving an existing /embed post is not supported; create a new embed instead.";
+        data.notice = null;
+      } else {
+        data.channelId = interaction.values[0];
+        clearMessages(data);
+        data.notice = `Destination set to ${
+          guild.channels.cache.get(data.channelId)?.toString() || `<#${data.channelId}>`
+        }.`;
+      }
       return updateEditor(interaction, buildEditorCards(session, guild));
     }
 
@@ -1042,11 +1321,11 @@ async function handleInteraction(interaction) {
         data.notice = `Role behaviour set to ${roleBehaviorLabel(behavior)}.`;
         return updateEditor(interaction, buildEditorCards(session, guild));
       }
-      if (action === "roleemoji") {
+      if (action === "roleedit") {
         const roleId = interaction.values[0];
         const entry = (data.roles || []).find((item) => item.role_id === roleId);
         if (!entry) return;
-        return interaction.showModal(buildRoleEmojiModal(session, entry, guild));
+        return interaction.showModal(buildRoleEditModal(session, entry, guild));
       }
       if (action === "removerole") {
         const roleId = interaction.values[0];
@@ -1074,4 +1353,6 @@ async function handleInteraction(interaction) {
 module.exports = {
   handleInteraction,
   openEditor,
+  openEditPicker,
+  openEmbedEditorById,
 };

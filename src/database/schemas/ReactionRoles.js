@@ -67,12 +67,35 @@ module.exports = {
     panelCache.clear();
 
     const docs = await Model.find().lean();
-    for (const doc of docs) {
+    const staleIds = [];
+    const inspect = async (doc) => {
       const guild = client.guilds.cache.get(doc.guild_id);
-      if (!guild) continue;
-      if (!guild.channels.cache.has(doc.channel_id)) continue;
-      setCaches(doc);
+      if (!guild) return { doc, stale: true, cache: false };
+      const channel =
+        guild.channels.cache.get(doc.channel_id) || (await guild.channels.fetch(doc.channel_id).catch(() => null));
+      if (!channel?.isTextBased?.()) return { doc, stale: true, cache: false };
+      let message = null;
+      let fetchError = null;
+      try {
+        message = await channel.messages.fetch(doc.message_id);
+      } catch (ex) {
+        fetchError = ex;
+      }
+      if (!message) {
+        const missing = !fetchError || fetchError.code === 10008 || fetchError.status === 404;
+        return { doc, stale: missing, cache: !missing };
+      }
+      return { doc, stale: false, cache: true };
+    };
+    const batchSize = 8;
+    for (let i = 0; i < docs.length; i += batchSize) {
+      const results = await Promise.all(docs.slice(i, i + batchSize).map(inspect));
+      for (const result of results) {
+        if (result.stale) staleIds.push(result.doc._id);
+        if (result.cache) setCaches(result.doc);
+      }
     }
+    if (staleIds.length > 0) await Model.deleteMany({ _id: { $in: staleIds } });
   },
 
   /** Legacy helper: returns only the roles array for a message */
@@ -167,6 +190,15 @@ module.exports = {
     const doc = await Model.findOneAndDelete({ message_id: messageId }).lean();
     if (doc) clearCaches(doc);
     return doc;
+  },
+
+  deletePanelsByMessageIds: async (messageIds) => {
+    const ids = (Array.isArray(messageIds) ? messageIds : [messageIds]).filter(Boolean);
+    if (ids.length === 0) return 0;
+    const docs = await Model.find({ message_id: { $in: ids } }).lean();
+    for (const doc of docs) clearCaches(doc);
+    const result = await Model.deleteMany({ message_id: { $in: ids } });
+    return result.deletedCount || 0;
   },
 
   /** Legacy helpers kept for existing commands */

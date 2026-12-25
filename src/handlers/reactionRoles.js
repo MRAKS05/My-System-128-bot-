@@ -117,6 +117,7 @@ module.exports = {
 
     const panel = await getPanelForMessage(message);
     if (!panel) return;
+    if ((panel.mode || "REACTION") !== "REACTION") return;
     const entry = findEntryForReaction(panel, reaction);
     if (!entry) {
       await removeExtraneousUserReaction(message, reaction, user.id);
@@ -153,6 +154,7 @@ module.exports = {
 
     const panel = await getPanelForMessage(message);
     if (!panel) return;
+    if ((panel.mode || "REACTION") !== "REACTION") return;
     if (!(await isFeatureEnabled(message.guild, panel))) return;
     if (["ADD", "REMOVE"].includes(panel.behavior || "TOGGLE")) return;
 

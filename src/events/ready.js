@@ -1,5 +1,6 @@
 const { counterHandler, inviteHandler, presenceHandler, tempVoiceHandler } = require("@src/handlers");
 const { cacheReactionRoles } = require("@schemas/ReactionRoles");
+const { reconcileEmbedRecords } = require("@schemas/EmbedMessages");
 const { getSettings } = require("@schemas/Guild");
 const { syncNativeAutomod } = require("@helpers/NativeAutomod");
 const { EmbedBuilder } = require("discord.js");
@@ -40,8 +41,9 @@ module.exports = async (client) => {
     else await client.registerInteractions(client.config.INTERACTIONS.TEST_GUILD_ID);
   }
 
-  // Load reaction roles to cache
+  // Load reaction roles to cache and drop records for deleted messages
   await cacheReactionRoles(client);
+  await reconcileEmbedRecords(client).catch((ex) => client.logger.error("embed record reconcile", ex));
 
   for (const guild of client.guilds.cache.values()) {
     const settings = await getSettings(guild);

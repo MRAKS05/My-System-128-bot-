@@ -5,6 +5,7 @@ const { logMessageDelete } = require("@helpers/MessageLog");
 const { automodHandler } = require("@src/handlers");
 const { consumeBotDeleted } = require("@helpers/BotDeleted");
 const { handleStickyMessageDelete } = require("@helpers/ChannelSticky");
+const { cleanupDeletedMessageRecords } = require("@helpers/EmbedCleanup");
 
 const AUDIT_WAIT_MS = 600;
 const AUDIT_WINDOW_MS = 8000;
@@ -51,6 +52,7 @@ module.exports = async (client, message) => {
 
   logMessageDelete(message).catch(() => {});
   await handleStickyMessageDelete(client, message).catch(() => {});
+  await cleanupDeletedMessageRecords(message.id).catch(() => {});
   if (message.partial) return;
   if (message.author?.bot) return;
 
